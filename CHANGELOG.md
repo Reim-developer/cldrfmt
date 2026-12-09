@@ -3,7 +3,7 @@
 All user-visible changes to cldrfmt are recorded here,
 newest first.
 
-## Unreleased
+## 0.2.0 — 2026-12-09
 
 - Locale coverage widened from 20 to 64 locales.
 - Date and time parsing: `Formatter.Parse`, `ParseIn`,
