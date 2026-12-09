@@ -5,9 +5,15 @@ the normative reference for the library's behavior;
 [README.md](../README.md) is an overview only.
 
 Data tables are generated from Unicode CLDR 49.0.0.
-The supported locales are: en-US, en-GB, vi-VN, de-DE,
-fr-FR, es-ES, it-IT, pt-BR, ru-RU, uk-UA, pl-PL, nl-NL,
-sv-SE, ja-JP, ko-KR, zh-CN, zh-TW, ar-EG, hi-IN, th-TH.
+The supported locales are: am-ET, ar-EG, as-IN, az-AZ,
+bg-BG, bn-BD, cs-CZ, da-DK, de-DE, el-GR, en-GB, en-US,
+es-ES, et-EE, fa-IR, fi-FI, fr-FR, gu-IN, he-IL, hi-IN,
+hr-HR, hu-HU, id-ID, it-IT, ja-JP, ka-GE, kk-KZ, km-KH,
+kn-IN, ko-KR, lo-LA, lt-LT, lv-LV, ml-IN, mn-MN, mr-IN,
+ms-MY, my-MM, nb-NO, ne-NP, nl-NL, or-IN, pa-IN, pl-PL,
+pt-BR, ro-RO, ru-RU, si-LK, sk-SK, sl-SI, sr-RS, sv-SE,
+sw-KE, ta-IN, te-IN, th-TH, tr-TR, uk-UA, ur-PK, uz-UZ,
+vi-VN, zh-CN, zh-TW.
 
 ## Locale model
 
@@ -60,9 +66,11 @@ Text between single quotes is literal; two adjacent
 quotes (`''`) produce one literal quote. An unterminated
 quoted literal is an error. Unquoted ASCII letters must
 be supported field symbols; a run of one letter forms a
-single field whose count selects the width. Unsupported
-field symbols (for example `Q`, `w`, `v`, `V`) are an
-error. Compilation failures return a `*PatternError`
+single field whose count selects the width. The
+supported field symbols are `G y Y M L d D E e c a h H
+K k m s S z Z X x B Q q w W F A O v V b u r g U`; any
+other unquoted ASCII letter is an error. Compilation
+failures return a `*PatternError`
 carrying the pattern, the byte offset of the failure,
 and a message; it matches `ErrInvalidPattern` with
 `errors.Is`.
@@ -94,6 +102,20 @@ and a message; it matches `ErrInvalidPattern` with
 | `Z` | ISO 8601 zone offset / localized GMT | 1-3 basic, 4 localized GMT long, 5 extended |
 | `X` | ISO 8601 zone offset | 1-5 by precision; zero renders as `Z` |
 | `x` | ISO 8601 zone offset | as `X`; zero renders as a numeric offset |
+| `Q` | Quarter (format) | 1-2 numeric, 3 abbreviated, 4 wide, 5 narrow |
+| `q` | Quarter (stand-alone) | as `Q` |
+| `w` | Week of year | zero-padded to count |
+| `W` | Week of month | zero-padded to count |
+| `F` | Day of week in month | zero-padded to count |
+| `A` | Milliseconds in day | zero-padded to count |
+| `b` | AM/PM and noon/midnight marker | 1-3 abbreviated, 4 wide, 5 narrow |
+| `O` | Localized GMT offset | 1 short, 4 long |
+| `v` | Generic non-location zone name | 1 short, 4 long; other counts render `null` |
+| `V` | Zone identifier | 1 short ID, 2 zone ID, 3 exemplar city, 4 location name; 5+ renders `null` |
+| `u` | Extended year | zero-padded to count; negative years carry the locale minus sign |
+| `r` | Related Gregorian year | as `u` |
+| `g` | Julian day number | zero-padded to count |
+| `U` | Cyclic year name | as `y` for the Gregorian calendar (cyclic names belong to cyclic calendars) |
 
 Numeric fields use the locale's numbering system
 digits. ISO 8601 offsets (`Z` counts 1-3 and 5, `X`,
@@ -119,6 +141,66 @@ standard patterns. The style is one of `Full`, `Long`,
 date and time with the locale's atTime combining
 pattern for the date style. An invalid locale or style
 returns an error.
+
+### Date and time parsing
+
+`Formatter.Parse(value string) (time.Time, error)`
+parses text against the compiled pattern, mirroring
+ICU `SimpleDateFormat` parse semantics.
+`Formatter.ParseIn(value, loc)` interprets local fields
+without an explicit zone in `loc`; `Parse` uses UTC.
+`Formatter.ParsePrefix(value, loc)` additionally returns
+the number of input bytes consumed. Parsing is a prefix
+parse: trailing text after the matched prefix is
+ignored. `datetime.ParseDate`, `datetime.ParseTime`,
+and `datetime.ParseDateTime` parse with the standard
+styles. Failures return a `*ParseError` carrying the
+byte offset of the failure and a reason; it matches
+`ErrParse` with `errors.Is`.
+
+Parsing semantics follow ICU:
+
+- Field resolution is lenient: out-of-range field
+  values carry into adjacent fields (2026-02-30 parses
+  as 2026-03-02; hour 24 carries to the next day).
+  Unset fields default to 1970-01-01 00:00:00.
+- Two-digit years (`y` or `Y` with count 2 and exactly
+  two digits parsed) pivot in an 80/20 window: the
+  year is the most recent year with those digits that
+  is not more than 80 years in the past.
+- Adjacent numeric fields divide a digit run by their
+  counts, with retry at reduced counts, as ICU does.
+- Text fields match the longest case-insensitive name;
+  month and weekday names are matched in format or
+  stand-alone form according to the field. Stand-alone
+  month fields (`L`) accept a leading number before
+  name matching.
+- Numeric fields accept decimal digits in any script
+  and the locale minus sign. Fractional seconds (`S`)
+  scale by the number of digits parsed.
+- Zone fields parse specific and generic zone names,
+  exemplar cities, location names, zone IDs, localized
+  GMT offsets, and ISO 8601 offsets. A specific zone
+  name resolves to its named offset (standard or
+  daylight as named); a generic name resolves to the
+  metazone reference zone for the locale region. Zone
+  conversions across daylight-saving transitions use
+  the standard-time occurrence in overlaps and the
+  pre-transition offset in gaps.
+- Week fields (`Y`, `w`, `W`, `F`) resolve with the
+  locale first day of week and minimal days in the
+  first week. A week with no year field resolves
+  against week year 0.
+- Flexible day periods (`B`, `b`) resolve against the
+  period midpoint, as ICU does.
+
+Fields that cannot round-trip: narrow names are not
+matched (ICU does not match them either), and a
+specific zone name (`z`) loses the zone identity,
+resolving to a named offset. The calendar is the
+proleptic Gregorian calendar for every date; ICU's
+default hybrid Julian/Gregorian cutover before
+1582-10-15 is not reproduced.
 
 ## Number formatting
 
@@ -182,11 +264,47 @@ scaled value is exactly 1 and CLDR defines an
 exact-count pattern for that magnitude, the exact-count
 pattern is used.
 
-Not supported: `@` significant-digit patterns and
-currency placeholder counts above five return
-`PatternError`. Cash rounding increments are applied
+Significant-digit patterns (`@`) follow UTS #35: the
+`@` run gives the minimum significant digits and the
+following `#` run the additional significant digits.
+Currency placeholder counts above five render U+FFFD,
+as ICU does. Cash rounding increments are applied
 when CLDR data carries them; CLDR 49.0.0 defines none
 for the supported locales.
+
+### Number parsing
+
+`Formatter.Parse(s string) (float64, error)` parses a
+number from the start of s with ICU
+`DecimalFormat.parse` semantics. `ParsePrefix`
+additionally returns the bytes consumed; `ParseExact`
+returns the exact decimal value in plain notation when
+the adjusted exponent is in [-6, 21) and scientific
+notation otherwise (`"NaN"`, `"Infinity"`,
+`"-Infinity"`, and `"-0"` for negative zero). Failures
+return a `*ParseError` carrying the byte offset at
+which parsing stopped; it matches `ErrParse` with
+`errors.Is`.
+
+Parsing is lenient, as ICU's default parse is:
+
+- Leading ignorables (Unicode space separators, tab,
+  bidi controls) are skipped; trailing text after the
+  number is ignored.
+- Grouping placement is lenient: a grouping separator
+  is accepted between digit groups except before a
+  one-digit middle group, and separators from the ICU
+  separator equivalence classes are recognized (for
+  example a comma groups in en-US and is the decimal
+  separator in de-DE).
+- Digits in any script are accepted. Signs, pattern
+  affixes, percent and per-mille symbols, currency
+  symbols, ISO codes, and currency names are consumed
+  as the formatter's pattern requires; an exponent is
+  accepted even in non-scientific patterns.
+- Compact formatters parse compact suffixes (for
+  example `1.2M`); compact currency formatters parse
+  the compact currency forms they produce.
 
 ## Relative time
 
@@ -199,6 +317,7 @@ according to UTS #35, Part 4, Section 7.
 |---|---|
 | `Style` | `Long`, `Short`, `Narrow` |
 | `Unit` | `Year`, `Quarter`, `Month`, `Week`, `Day`, `Hour`, `Minute`, `Second` |
+| `Weekday` | `Sunday` through `Saturday` |
 | `Direction` | `Last2`, `Last`, `This`, `Next`, `Next2`, `Plain` |
 
 ### Formatting
@@ -215,13 +334,20 @@ Package-level `Format`, `FormatNumeric`, and
 | `FormatAbsolute(dir, unit)` | the relative form for a direction, with a found indicator |
 | `UnitDisplayName(unit)` | the unit display name for the style |
 
+`FormatWeekday(dir, wd)` returns the CLDR absolute
+weekday form for a direction ("last Sunday", "this
+Sunday", "next Sunday"); `Plain` returns the weekday
+name at the formatter's style, and `Last2`/`Next2`
+report no form. `WeekdayDisplayName(wd)` returns the
+weekday name at the formatter's style.
+
 `Append*` variants append to a byte slice. Quantities
 are rounded to at most three fraction digits (half-even,
 on the shortest decimal digits of the `float64` value),
 grouped, and rendered with the locale's digits and
 symbols; the plural category is selected from the
-rounded quantity. Weekday units and capitalization
-contexts are outside the scope of the package. Invalid
+rounded quantity. Capitalization contexts are outside
+the scope of the package. Invalid
 style, unit, or direction values return sentinel
 errors (`ErrInvalidStyle`, `ErrInvalidUnit`,
 `ErrInvalidDirection`).
@@ -286,11 +412,12 @@ malformed patterns and invalid locale tags.
 
 ## Conformance
 
-Formatting output is verified against ICU reference
-behavior for the supported locales and the subsets
-specified above: date and time formatting, plural
-category selection, number formatting, relative time
-formatting, and skeleton matching. The Gregorian
+Formatting and parsing output is verified against ICU
+reference behavior for the supported locales and the
+subsets specified above: date and time formatting and
+parsing, plural category selection, number formatting
+and parsing, relative time formatting, and skeleton
+matching. The Gregorian
 calendar is used for every locale, including locales
 whose CLDR default calendar differs (for example
 th-TH); skeleton matching therefore returns Gregorian

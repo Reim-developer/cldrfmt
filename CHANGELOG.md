@@ -5,6 +5,30 @@ newest first.
 
 ## Unreleased
 
+- Locale coverage widened from 20 to 64 locales.
+- Date and time parsing: `Formatter.Parse`, `ParseIn`,
+  and `ParsePrefix`, plus `ParseDate`, `ParseTime`, and
+  `ParseDateTime` for the standard styles, with ICU
+  lenient field resolution, two-digit-year pivoting,
+  and zone name and offset parsing.
+- Number parsing: `Formatter.Parse`, `ParsePrefix`,
+  and `ParseExact` for decimal, percent, currency,
+  accounting, scientific, and compact formatters, with
+  ICU lenient grouping semantics.
+- Date and time formatting: quarter text names
+  (`Q`/`q` at widths 3 and above), exemplar cities
+  (`V` count 3), cyclic year names (`U`), and the
+  remaining LDML field symbols (`w`, `W`, `F`, `A`,
+  `b`, `O`, `v`, `V`, `u`, `r`, `g`).
+- Number formatting: `@` significant-digit patterns
+  and currency placeholder counts above five.
+- Relative time: weekday forms (`FormatWeekday`,
+  `WeekdayDisplayName`).
+- Fixed the `g` field to render the Julian day number
+  instead of the Modified Julian Day.
+- Skeleton matching: candidate selection follows ICU
+  distance and tie-breaking rules.
+
 ## 0.1.1 — 2026-12-09
 
 - Fixed specific zone name selection for negative-DST

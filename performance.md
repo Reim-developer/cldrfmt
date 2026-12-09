@@ -42,6 +42,9 @@ cldrfmt package benchmarks:
 | `AppendFormat` (compiled pattern) | 632 |
 | `Format` (compiled pattern) | 1,357 |
 | `BestPattern` (cached) | 1,367 |
+| `Parse` (named fields) | 2,839 |
+| `Parse` (numeric fields) | 648 |
+| `Parse` (zone name) | 8,582 |
 
 A first `BestPattern` lookup for a locale and skeleton
 costs approximately 0.45 ms; results are cached, and
@@ -64,6 +67,12 @@ cldrfmt package benchmarks:
 | `DecimalAppendFormat` | 1,435 |
 | `CurrencyFormat` | 2,203 |
 | `CompactFormat` | 2,989 |
+| `DecimalParse` | 724 |
+| `CurrencyParse` | 986 |
+| `PercentParse` | 974 |
+| `ScientificParse` | 1,475 |
+| `CompactParse` | 2,185 |
+| `DecimalParseExact` | 761 |
 
 ## Plural rules and relative time
 
