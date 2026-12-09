@@ -61,5 +61,3 @@ newest first.
   and formatting (field symbols G, y, Y, M, L, d, D, E,
   e, c, a, B, h, H, K, k, m, s, S, z, Z, X, x) and the
   four CLDR standard styles, from CLDR 49.0.0 data.
-- Repository scaffold: module layout, package
-  documentation, license, and API reference skeleton.
