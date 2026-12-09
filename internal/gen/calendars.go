@@ -204,9 +204,14 @@ func mergeXML(dst, src *xmlNode) {
 }
 
 // mergedCalendars returns the merged <calendars> subtree
-// for a locale along its inheritance chain.
-func (g *generator) mergedCalendars(tag string) (*xmlNode, error) {
+// for a locale along its inheritance chain. With
+// includeRoot false, the root locale is excluded, so
+// callers can tell locale-defined data from root data.
+func (g *generator) mergedCalendars(tag string, includeRoot bool) (*xmlNode, error) {
 	chain := g.chain(tag)
+	if !includeRoot {
+		chain = chain[:len(chain)-1]
+	}
 	var merged *xmlNode
 	for i := len(chain) - 1; i >= 0; i-- {
 		loc := chain[i]
@@ -307,7 +312,7 @@ func extractMonths(cal *xmlNode, context string) (names, leap [3][]string) {
 	return names, leap
 }
 
-func extractCalendar(cal *xmlNode) *calendarData {
+func extractCalendar(cal *xmlNode, localeDP *xmlNode) *calendarData {
 	cd := &calendarData{
 		ErasAbbr:         map[int]string{},
 		ErasNames:        map[int]string{},
@@ -361,15 +366,27 @@ func extractCalendar(cal *xmlNode) *calendarData {
 	eraInto(eras.child("eraAbbr", ""), cd.ErasAbbr)
 	eraInto(eras.child("eraNames", ""), cd.ErasNames)
 	eraInto(eras.child("eraNarrow", ""), cd.ErasNarrow)
-	dp := cal.child("dayPeriods", "").resolve().child("dayPeriodContext", "format").resolve()
-	for wi, w := range xmlWidthKeys3 {
-		width := dp.child("dayPeriodWidth", w).resolve()
-		cd.DayPeriods[wi][0] = width.child("dayPeriod", "am").textOf()
-		cd.DayPeriods[wi][1] = width.child("dayPeriod", "pm").textOf()
-		for pi, pk := range dayPeriodKeys {
-			cd.DayPeriodNames[wi][pi] = width.child("dayPeriod", pk).textOf()
+	// Day periods come from the locale's Gregorian
+	// calendar data; a calendar-specific dayPeriods
+	// element overrides individual entries.
+	extractDP := func(dp *xmlNode, fill bool) {
+		ctx := dp.resolve().child("dayPeriodContext", "format").resolve()
+		for wi, w := range xmlWidthKeys3 {
+			width := ctx.child("dayPeriodWidth", w).resolve()
+			set := func(dst *string, v string) {
+				if !fill || *dst == "" {
+					*dst = v
+				}
+			}
+			set(&cd.DayPeriods[wi][0], width.child("dayPeriod", "am").textOf())
+			set(&cd.DayPeriods[wi][1], width.child("dayPeriod", "pm").textOf())
+			for pi, pk := range dayPeriodKeys {
+				set(&cd.DayPeriodNames[wi][pi], width.child("dayPeriod", pk).textOf())
+			}
 		}
 	}
+	extractDP(localeDP, false)
+	extractDP(cal.child("dayPeriods", ""), true)
 	for si, sk := range styleKeys {
 		cd.DateFormats[si] = cal.child("dateFormats", "").resolve().child("dateFormatLength", sk).resolve().
 			child("dateFormat", "").resolve().child("pattern", "").textOf()
@@ -378,9 +395,6 @@ func extractCalendar(cal *xmlNode) *calendarData {
 		dtl := cal.child("dateTimeFormats", "").resolve().child("dateTimeFormatLength", sk).resolve()
 		cd.DateTimeFmt[si] = dtl.child("dateTimeFormat", "standard").resolve().child("pattern", "").textOf()
 		cd.AtTimeFmt[si] = dtl.child("dateTimeFormat", "atTime").resolve().child("pattern", "").textOf()
-		if cd.AtTimeFmt[si] == "" {
-			cd.AtTimeFmt[si] = cd.DateTimeFmt[si]
-		}
 	}
 	// Cyclic year names (Chinese).
 	cyc := cal.child("cyclicNameSets", "").resolve().child("cyclicNameSet", "years").resolve().
@@ -490,6 +504,92 @@ func (g *generator) defaultCalendars(locales []*localeData) (map[string]string, 
 	return out, nil
 }
 
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// fillFromGregorian fills pattern entries the calendar
+// does not define from the locale's Gregorian data,
+// mirroring ICU's symbol fallback. The atTime combining
+// pattern resolves per style through the locale's
+// calendar atTime pattern, the locale's Gregorian
+// atTime pattern, the locale's Gregorian standard
+// combining pattern, and the locale's calendar
+// standard combining pattern, then the same sequence
+// at root resolution: ICU prefers the locale's
+// Gregorian combining patterns over a calendar's
+// standard combining pattern when the calendar defines
+// no atTime pattern for the style.
+func fillFromGregorian(cd, cdLocale, greg, gregLocale *calendarData) {
+	// A calendar whose locale chain defines no
+	// date-time combining patterns at all takes the
+	// locale's Gregorian patterns, as in ICU; root
+	// generic-calendar aliases do not count.
+	localeHasDTF := false
+	for si := 0; si < 4; si++ {
+		if cdLocale.DateTimeFmt[si] != "" || cdLocale.AtTimeFmt[si] != "" {
+			localeHasDTF = true
+		}
+	}
+	if !localeHasDTF {
+		for si := 0; si < 4; si++ {
+			if gregLocale.DateTimeFmt[si] != "" {
+				cd.DateTimeFmt[si] = gregLocale.DateTimeFmt[si]
+			}
+			cd.AtTimeFmt[si] = gregLocale.AtTimeFmt[si]
+			if cd.AtTimeFmt[si] == "" {
+				cd.AtTimeFmt[si] = gregLocale.DateTimeFmt[si]
+			}
+		}
+	}
+	for si := 0; si < 4; si++ {
+		if cd.DateFormats[si] == "" {
+			cd.DateFormats[si] = greg.DateFormats[si]
+		}
+		if cd.TimeFormats[si] == "" {
+			cd.TimeFormats[si] = greg.TimeFormats[si]
+		}
+		if cd.DateTimeFmt[si] == "" {
+			cd.DateTimeFmt[si] = greg.DateTimeFmt[si]
+		}
+		cd.AtTimeFmt[si] = firstNonEmpty(
+			cdLocale.AtTimeFmt[si],
+			gregLocale.AtTimeFmt[si],
+			gregLocale.DateTimeFmt[si],
+			cdLocale.DateTimeFmt[si],
+			cd.AtTimeFmt[si],
+			greg.AtTimeFmt[si],
+			greg.DateTimeFmt[si],
+			cd.DateTimeFmt[si],
+		)
+	}
+	for k, v := range greg.AvailableFormats {
+		if _, ok := cd.AvailableFormats[k]; !ok {
+			cd.AvailableFormats[k] = v
+		}
+	}
+	for k, v := range greg.AppendItems {
+		if _, ok := cd.AppendItems[k]; !ok {
+			cd.AppendItems[k] = v
+		}
+	}
+	for wi := 0; wi < 3; wi++ {
+		for qi := 0; qi < 4; qi++ {
+			if cd.QuartersFormat[wi][qi] == "" {
+				cd.QuartersFormat[wi][qi] = greg.QuartersFormat[wi][qi]
+			}
+			if cd.QuartersStand[wi][qi] == "" {
+				cd.QuartersStand[wi][qi] = greg.QuartersStand[wi][qi]
+			}
+		}
+	}
+}
+
 func (g *generator) writeCalendars(path string, locales []*localeData) error {
 	defaults, err := g.defaultCalendars(locales)
 	if err != nil {
@@ -499,20 +599,47 @@ func (g *generator) writeCalendars(path string, locales []*localeData) error {
 	intern := map[string]int{}
 	localeCals := map[string]map[string]int{}
 	for _, ld := range locales {
-		cals, err := g.mergedCalendars(ld.Tag)
+		cals, err := g.mergedCalendars(ld.Tag, true)
 		if err != nil {
 			return err
 		}
+		calsLocale, err := g.mergedCalendars(ld.Tag, false)
+		if err != nil {
+			return err
+		}
+		// Locale day periods live on the Gregorian
+		// calendar element in CLDR; other calendars
+		// inherit them.
+		localeDP := cals.child("calendar", "gregorian").resolve().child("dayPeriods", "")
 		// Gregorian era names backfill the Japanese
 		// calendar's pre-Meiji eras 0 and 1, as in ICU.
-		greg := extractCalendar(cals.child("calendar", "gregorian").resolve())
+		greg := extractCalendar(cals.child("calendar", "gregorian").resolve(), localeDP)
+		gregLocale := extractCalendar(calsLocale.child("calendar", "gregorian").resolve(), localeDP)
+		for si := 0; si < 4; si++ {
+			if greg.AtTimeFmt[si] == "" {
+				greg.AtTimeFmt[si] = greg.DateTimeFmt[si]
+			}
+		}
 		m := map[string]int{}
 		for _, sc := range supportedCalendars {
 			node := cals.child("calendar", sc.cldr).resolve()
 			if node == nil {
 				return fmt.Errorf("%s: no %s calendar data", ld.Tag, sc.cldr)
 			}
-			cd := extractCalendar(node)
+			cd := extractCalendar(node, localeDP)
+			if sc.bcp47 == "iso8601" {
+				// ICU's iso8601 calendar uses the
+				// Gregorian symbols and patterns.
+				gregCopy := *greg
+				cd = &gregCopy
+			} else if sc.bcp47 != "gregory" {
+				// ICU falls back to the locale's
+				// Gregorian symbols for elements the
+				// locale's calendar does not define,
+				// ahead of the root calendar data.
+				cdLocale := extractCalendar(calsLocale.child("calendar", sc.cldr).resolve(), localeDP)
+				fillFromGregorian(cd, cdLocale, greg, gregLocale)
+			}
 			if sc.bcp47 == "japanese" {
 				for _, dst := range []struct {
 					to   map[int]string
