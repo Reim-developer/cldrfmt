@@ -8,7 +8,7 @@ time spans. Formatting follows the LDML pattern language
 
 ## Status
 
-Version 0.1.0. Implemented for 20 locales (see
+Version 0.1.1. Implemented for 20 locales (see
 [docs/api.md](docs/api.md)):
 
 - date and time formatting from LDML patterns and the

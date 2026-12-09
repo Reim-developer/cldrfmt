@@ -5,6 +5,15 @@ newest first.
 
 ## Unreleased
 
+## 0.1.1 — 2026-12-09
+
+- Fixed specific zone name selection for negative-DST
+  zones (Europe/Dublin, Africa/Casablanca,
+  Africa/El_Aaiun): the daylight period is now derived
+  from the UTC offset, so names no longer invert under
+  Go tzdata encodings that flag the winter period as
+  DST.
+
 ## 0.1.0 — 2026-12-09
 
 - Number formatting: decimal, percent, currency,
