@@ -301,7 +301,9 @@ func compactLiteral(m map[string]any) string {
 	for mag := range byMag {
 		mags = append(mags, mag)
 	}
-	sort.Slice(mags, func(i, j int) bool { return len(mags[i]) < len(mags[j]) || (len(mags[i]) == len(mags[j]) && mags[i] < mags[j]) })
+	sort.Slice(mags, func(i, j int) bool {
+		return len(mags[i]) < len(mags[j]) || (len(mags[i]) == len(mags[j]) && mags[i] < mags[j])
+	})
 	var rows []string
 	for _, mag := range mags {
 		var cells []string
@@ -471,7 +473,7 @@ var Skeletons = map[string]SkeletonData{
 			return nil
 		})
 		fieldNames := map[string]string{}
-		for _, fname := range []string{"era", "year", "quarter", "month", "week", "day", "weekday", "dayOfYear", "hour", "minute", "second", "zone"} {
+		for _, fname := range []string{"era", "year", "quarter", "month", "week", "weekOfMonth", "day", "weekday", "weekdayOfMonth", "dayOfYear", "dayperiod", "hour", "minute", "second", "zone"} {
 			if s := str(dig(fields, fname), "displayName"); s != "" {
 				fieldNames[fname] = s
 			}
