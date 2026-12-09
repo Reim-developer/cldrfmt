@@ -8,8 +8,12 @@ time spans. Formatting follows the LDML pattern language
 
 ## Status
 
-Under development. The API is unstable until version
-1.0.0; breaking changes may occur in any 0.x release.
+Under development. Date and time formatting is
+implemented for 20 locales (see
+[docs/api.md](docs/api.md)); number formatting,
+relative time, and plural rules are not yet
+implemented. The API is unstable until version 1.0.0;
+breaking changes may occur in any 0.x release.
 
 ## Installation
 
