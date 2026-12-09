@@ -598,6 +598,45 @@ func (f *Formatter) minusSign() string {
 	return "-"
 }
 
+// negativeDSTStandardOffsets lists zones whose tzdb
+// standard time carries the larger UTC offset (negative
+// daylight saving: the daylight period is the one with
+// the smaller offset), with their standard offsets in
+// seconds. Europe/Dublin observes Irish Standard Time
+// (+01:00) as standard time and Greenwich Mean Time in
+// winter as negative DST; Morocco (Africa/Casablanca,
+// Africa/El_Aaiun) observes +01:00 as standard time and
+// suspends it during Ramadan.
+var negativeDSTStandardOffsets = map[string]int{
+	"Africa/Casablanca": 3600,
+	"Africa/El_Aaiun":   3600,
+	"Europe/Dublin":     3600,
+}
+
+// daylightSaving reports whether t falls in its zone's
+// daylight saving period in the sense used for
+// standard/daylight name selection. ICU (and therefore
+// CLDR name selection) normalizes negative-DST zones to
+// the classic model: the larger-offset period is the
+// daylight period (Irish Standard Time in summer), even
+// though tzdb models the smaller-offset winter period
+// as negative DST. Go tzdata encodings disagree on
+// which period IsDST flags for these zones (the
+// embedded tzdata of some Go releases follows tzdb,
+// others the classic model), so IsDST alone inverted
+// the Irish metazone name choice on CI. For
+// negative-DST zones the period is therefore derived
+// from the offset alone: daylight saving holds exactly
+// when the offset equals the zone's larger (standard
+// in tzdb terms) offset.
+func daylightSaving(t time.Time, zone string) bool {
+	if std, ok := negativeDSTStandardOffsets[zone]; ok {
+		_, off := t.Zone()
+		return off == std
+	}
+	return t.IsDST()
+}
+
 // zoneSpecificName renders the z field: the specific
 // non-location name for the zone at t, falling back to
 // the localized GMT format.
@@ -607,7 +646,7 @@ func (f *Formatter) zoneSpecificName(t time.Time, long bool) string {
 	if name == "UTC" {
 		name = "Etc/UTC"
 	}
-	dst := t.IsDST()
+	dst := daylightSaving(t, name)
 	if zn, ok := d.Zones[name]; ok {
 		if s := pickZoneName(zn.LongStd, zn.LongDst, zn.ShortStd, zn.ShortDst, long, dst); s != "" {
 			return s
