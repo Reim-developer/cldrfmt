@@ -120,22 +120,71 @@ type skeletonFields struct {
 	rawOffsets map[fieldType]int
 }
 
-// candidateOrder returns available-format keys in
-// candidate order: skeleton key length, then
-// lexicographic; the first candidate wins distance
-// ties.
+// candidateOrder returns available-format keys in ICU
+// candidate order: descending lexicographic (char,
+// length) per ICU field index over the key fields;
+// absent fields sort last.
 func candidateOrder(formats map[string]string) []string {
 	keys := make([]string, 0, len(formats))
 	for k := range formats {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if len(keys[i]) != len(keys[j]) {
-			return len(keys[i]) < len(keys[j])
+	fields := map[string]map[fieldType]skelField{}
+	for _, k := range keys {
+		kf, err := parseSkeletonFields(k)
+		if err != nil {
+			kf = map[fieldType]skelField{}
 		}
-		return keys[i] < keys[j]
+		fields[k] = kf
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return icuKeyLess(fields[keys[i]], fields[keys[j]])
 	})
 	return keys
+}
+
+// icuFieldIndex maps a fieldType to its ICU
+// SkeletonFields index.
+var icuFieldIndex = [typeCount]int{
+	typeEra:              0,
+	typeYear:             1,
+	typeQuarter:          2,
+	typeMonth:            3,
+	typeWeekOfYear:       4,
+	typeWeekOfMonth:      5,
+	typeDay:              7,
+	typeDayOfYear:        8,
+	typeDayOfWeekInMonth: 9,
+	typeWeekday:          6,
+	typeDayPeriod:        10,
+	typeHour:             11,
+	typeMinute:           12,
+	typeSecond:           13,
+	typeFractional:       14,
+	typeZone:             15,
+}
+
+// icuKeyLess reports whether key fields a precede b in
+// ICU TreeMap order (descending char, then descending
+// length, per ICU field index).
+func icuKeyLess(a, b map[fieldType]skelField) bool {
+	for idx := 0; idx < 16; idx++ {
+		var af, bf skelField
+		for typ := fieldType(0); typ < typeCount; typ++ {
+			if icuFieldIndex[typ] != idx {
+				continue
+			}
+			af = a[typ]
+			bf = b[typ]
+		}
+		if af.char != bf.char {
+			return af.char > bf.char
+		}
+		if af.len != bf.len {
+			return af.len > bf.len
+		}
+	}
+	return false
 }
 
 // parseSkeletonFields parses a skeleton key into fields
@@ -169,6 +218,22 @@ func parseSkeletonFields(key string) (map[fieldType]skelField, error) {
 // unknown field letters, and day-period fields made
 // conflicting by j/C hour-cycle expansion return a
 // *SkeletonError.
+// firstAllowedHour returns the first allowed hour
+// format of the locale (for example "hB"), or "" when
+// the locale carries none.
+func firstAllowedHour(sd *cldrdata.SkeletonData) string {
+	if sd == nil {
+		return ""
+	}
+	allowed := sd.AllowedHours
+	for i := 0; i < len(allowed); i++ {
+		if allowed[i] == ' ' {
+			return allowed[:i]
+		}
+	}
+	return allowed
+}
+
 func parseSkeleton(skeleton string, sd *cldrdata.SkeletonData, cDayPeriod byte) (*skeletonFields, error) {
 	sf := &skeletonFields{
 		fields:     map[fieldType]skelField{},
@@ -229,15 +294,30 @@ func parseSkeleton(skeleton string, sd *cldrdata.SkeletonData, cDayPeriod byte) 
 		n := i - start
 		switch c {
 		case 'j', 'C':
-			if sf.preferred == 'h' || sf.preferred == 'K' {
-				dp := byte('a')
-				if c == 'C' {
-					dp = sf.cDayPeriod
-				}
-				tb.WriteByte(dp)
+			extra := n - 1
+			hourLen := 1 + (extra & 1)
+			dpLen := 1
+			if extra >= 2 {
+				dpLen = 3 + (extra >> 1)
 			}
-			for ; n > 0; n-- {
-				tb.WriteByte(sf.preferred)
+			hourChar := sf.preferred
+			dpChar := byte('a')
+			if c == 'C' {
+				if tok := firstAllowedHour(sd); tok != "" {
+					hourChar = tok[0]
+					if last := tok[len(tok)-1]; last == 'b' || last == 'B' {
+						dpChar = last
+					}
+				}
+			}
+			if hourChar == 'H' || hourChar == 'k' {
+				dpLen = 0
+			}
+			for ; dpLen > 0; dpLen-- {
+				tb.WriteByte(dpChar)
+			}
+			for ; hourLen > 0; hourLen-- {
+				tb.WriteByte(hourChar)
 			}
 		case 'J':
 			sf.fromJ = true
@@ -292,10 +372,6 @@ func parseSkeleton(skeleton string, sd *cldrdata.SkeletonData, cDayPeriod byte) 
 	}
 	if sf.fromJ {
 		delete(sf.fields, typeDayPeriod)
-		if hf, ok := sf.fields[typeHour]; ok {
-			_ = hf
-			sf.fields[typeHour] = skelField{char: sf.preferred, len: 2}
-		}
 	}
 	if hf, ok := sf.fields[typeHour]; ok {
 		sf.hourIs12 = hf.char == 'h' || hf.char == 'K'
@@ -406,10 +482,10 @@ type candidate struct {
 	pattern      string
 	parts        []ppart
 	fields       map[fieldType]skelField // fields present in the pattern
-	keyFields    map[fieldType]skelField // skeleton key fields, for length adjustment
-	distFields   map[fieldType]skelField // fields used for distance (pattern fields)
+	keyFields    map[fieldType]skelField // skeleton key fields, for distance and length adjustment
 	countVariant bool                    // plural-count available format (yw, MMMMW)
 	single       bool                    // synthesized single-field pattern
+	standard     bool                    // standard date/time pattern (skeleton not specified)
 	empty        bool
 }
 
@@ -433,7 +509,7 @@ func makeCandidate(pattern string) (*candidate, error) {
 		return nil, err
 	}
 	f := patternFields(parts)
-	return &candidate{pattern: pattern, parts: parts, fields: f, keyFields: f, distFields: f}, nil
+	return &candidate{pattern: pattern, parts: parts, fields: f, keyFields: f}, nil
 }
 
 // singleFieldPatterns synthesizes one candidate per
@@ -509,10 +585,7 @@ var skelEngines = func() map[string]*skelEngine {
 		if nd, ok := cldrdata.Numbers[loc.Tag()]; ok && nd.Symbols.Decimal != "" {
 			e.decimalSep = nd.Symbols.Decimal
 		}
-		// Available formats in sorted skeleton-key order.
-		// Candidates are ordered by skeleton key length,
-		// then lexicographically; the first candidate
-		// wins distance ties.
+		// Available formats in ICU candidate order.
 		keys := candidateOrder(sd.AvailableFormats)
 		seenCount := map[string]bool{}
 		for _, k := range keys {
@@ -535,19 +608,36 @@ var skelEngines = func() map[string]*skelEngine {
 				}
 			} else if kf, err := parseSkeletonFields(k); err == nil {
 				c.keyFields = kf
-				// Distance fields take characters from the
-				// pattern and lengths from the skeleton key,
-				// except weekday length, which follows the
-				// pattern.
-				df := map[fieldType]skelField{}
-				for typ, pf := range c.fields {
-					df[typ] = pf
-					if kf2, ok := kf[typ]; ok && typ != typeWeekday {
-						df[typ] = skelField{pf.char, kf2.len}
-					}
-				}
-				c.distFields = df
 			}
+			e.candidates = append(e.candidates, c)
+		}
+		// Standard date, time, and combined patterns
+		// compete as candidates whose skeleton was not
+		// specified, as in ICU. A standard pattern
+		// whose field signature duplicates an available
+		// format key is skipped.
+		seenSig := map[string]bool{}
+		for _, c := range e.candidates {
+			seenSig[keySignature(c.keyFields)] = true
+		}
+		data := loc.Data()
+		var standardPatterns []string
+		for i := 0; i < 4; i++ {
+			standardPatterns = append(standardPatterns, data.DateFormats[i], data.TimeFormats[i])
+		}
+		for _, pat := range standardPatterns {
+			if pat == "" {
+				continue
+			}
+			c, err := makeCandidate(pat)
+			if err != nil {
+				continue
+			}
+			if seenSig[keySignature(c.keyFields)] {
+				continue
+			}
+			seenSig[keySignature(c.keyFields)] = true
+			c.standard = true
 			e.candidates = append(e.candidates, c)
 		}
 		e.singlePatterns = map[fieldType]*candidate{}
@@ -565,450 +655,278 @@ var skelEngines = func() map[string]*skelEngine {
 				e.monthTextualPattern = c
 			}
 		}
-		e.candidates = append(e.candidates, singleFieldCandidates()...)
-		e.candidates = append(e.candidates, &candidate{pattern: "", fields: map[fieldType]skelField{}, empty: true})
+		// Canonical single-field patterns compete as
+		// candidates whose skeleton was not specified,
+		// as in ICU, when no available or standard
+		// candidate carries the same field signature.
+		for _, pat := range []string{"G", "y", "Q", "M", "w", "W", "E", "d", "D", "F", "a", "H", "m", "s", "S", "v"} {
+			c, err := makeCandidate(pat)
+			if err != nil {
+				continue
+			}
+			if seenSig[keySignature(c.keyFields)] {
+				continue
+			}
+			seenSig[keySignature(c.keyFields)] = true
+			c.standard = true
+			e.candidates = append(e.candidates, c)
+		}
+		e.candidates = append(e.candidates, &candidate{pattern: "", fields: map[fieldType]skelField{}, keyFields: map[fieldType]skelField{}, empty: true})
+		// Global ICU candidate order across available,
+		// standard, and single-field candidates; the
+		// empty candidate stays last.
+		sort.SliceStable(e.candidates, func(i, j int) bool {
+			if e.candidates[i].empty != e.candidates[j].empty {
+				return e.candidates[j].empty
+			}
+			return icuKeyLess(e.candidates[i].keyFields, e.candidates[j].keyFields)
+		})
 		m[tag] = e
 	}
 	return m
 }()
 
-// Distance parameters, tuned against the ICU
-// differential gate (internal/difftest-skeleton).
-var missingDistance = [typeCount]int{
-	typeEra:              1200,
-	typeYear:             1200,
-	typeQuarter:          1100,
-	typeMonth:            750,
-	typeWeekOfYear:       750,
-	typeWeekOfMonth:      605,
-	typeDay:              580,
-	typeDayOfYear:        650,
-	typeDayOfWeekInMonth: 350,
-	typeWeekday:          450,
-	typeDayPeriod:        1100,
-	typeHour:             1150,
-	typeMinute:           1050,
-	typeSecond:           1000,
-	typeFractional:       1050,
-	typeZone:             1150,
+// keySignature renders key fields as a comparable
+// signature in ICU field index order.
+func keySignature(kf map[fieldType]skelField) string {
+	var b strings.Builder
+	for idx := 0; idx < 16; idx++ {
+		for typ := fieldType(0); typ < typeCount; typ++ {
+			if icuFieldIndex[typ] != idx {
+				continue
+			}
+			if f, ok := kf[typ]; ok {
+				b.WriteByte(f.char)
+				b.WriteByte(byte('0' + f.len))
+			}
+		}
+	}
+	return b.String()
 }
 
-var extraDistance = [typeCount]int{
-	typeEra:              150,
-	typeYear:             1500,
-	typeQuarter:          1100,
-	typeMonth:            1300,
-	typeWeekOfYear:       1050,
-	typeWeekOfMonth:      900,
-	typeDay:              1100,
-	typeDayOfYear:        950,
-	typeDayOfWeekInMonth: 950,
-	typeWeekday:          30,
-	typeDayPeriod:        1400,
-	typeHour:             1450,
-	typeMinute:           1200,
-	typeSecond:           1300,
-	typeFractional:       1350,
-	typeZone:             1450,
+// fieldTypeValues holds the ICU SkeletonFields type
+// value for each field symbol at lengths 1 through 6.
+// Numeric fields are positive (256 + length + symbol
+// delta); textual fields are negative with an
+// effective length per symbol class. Distance between
+// two fields of one type is the absolute difference of
+// their type values.
+var fieldTypeValues = map[byte][6]int{
+	'G': {-259, -259, -259, -260, -257, -257},
+	'y': {257, 258, 259, 260, 261, 262},
+	'Y': {273, 274, 275, 276, 277, 278},
+	'u': {289, 290, 291, 292, 293, 294},
+	'U': {-259, -259, -259, -260, -257, -257},
+	'r': {305, 306, 307, 308, 309, 310},
+	'Q': {257, 258, -259, -260, -257, -257},
+	'q': {273, 274, -275, -276, -273, -273},
+	'M': {257, 258, -259, -260, -257, -257},
+	'L': {273, 274, -275, -276, -273, -273},
+	'w': {257, 258, 259, 260, 261, 262},
+	'W': {257, 258, 259, 260, 261, 262},
+	'E': {-259, -259, -259, -260, -257, -258},
+	'e': {273, 274, -275, -276, -273, -274},
+	'c': {289, 290, -291, -292, -289, -290},
+	'd': {257, 258, -259, -259, -259, -259},
+	'g': {273, 274, 275, 276, 277, 278},
+	'D': {257, 258, 259, 260, 261, 262},
+	'F': {257, 258, 259, 260, 261, 262},
+	'a': {-259, -259, -259, -260, -257, -257},
+	'b': {-275, -275, -275, -276, -273, -273},
+	'B': {-307, -307, -307, -308, -305, -305},
+	'h': {257, 258, 259, 260, 261, 262},
+	'H': {417, 418, 419, 420, 421, 422},
+	'K': {273, 274, 275, 276, 277, 278},
+	'k': {433, 434, 435, 436, 437, 438},
+	'm': {257, 258, 259, 260, 261, 262},
+	's': {257, 258, 259, 260, 261, 262},
+	'A': {273, 274, 275, 276, 277, 278},
+	'S': {257, 258, 259, 260, 261, 262},
+	'z': {-259, -259, -259, -260, -260, -260},
+	'Z': {-273, -273, -273, -276, -275, -275},
+	'O': {-275, -276, -276, -276, -276, -276},
+	'v': {-291, -292, -292, -292, -292, -292},
+	'V': {-275, -276, -277, -278, -278, -278},
+	'X': {-273, -275, -276, -276, -276, -276},
+	'x': {-273, -275, -276, -276, -276, -276},
 }
 
-const (
-	lengthUnit          = 10
-	textualLengthUnit   = 70
-	weekdayLengthUnit   = 70
-	monthTextualUnit    = 30
-	lengthCross         = 100
-	dayLengthCross      = 540
-	monthLengthCross    = 500
-	monthLengthCross12  = 100
-	fractionalSatisfied = 10
-)
-
-// substitutionDistance returns the distance for using
-// pattern field char pc where the skeleton asks for
-// sc, within one field type.
-func substitutionDistance(typ fieldType, pc, sc byte) int {
-	if pc == sc {
+// typeValue returns the ICU type value of a field.
+// Numeric lengths beyond 6 extend the numeric formula;
+// textual lengths clamp at the length-6 value.
+func typeValue(f skelField) int {
+	t, ok := fieldTypeValues[f.char]
+	if !ok {
 		return 0
 	}
-	pair := string([]byte{pc, sc})
-	switch typ {
-	case typeYear:
-		switch pair {
-		case "yY", "Yy":
-			return 60
-		case "yu", "uy":
-			return 30
-		case "yU", "Uy":
-			return 40
-		case "yr", "ry":
-			return 50
-		}
-		return 60
-	case typeQuarter:
-		return 30
-	case typeMonth:
-		return 20
-	case typeWeekday:
-		switch pair {
-		case "Ec", "cE":
-			return 80
-		case "Ee", "eE":
-			return 20
-		case "ec", "ce":
-			return 50
-		}
-		return 100
-	case typeDayPeriod:
-		switch pair {
-		case "ab", "ba":
-			return 20
-		case "aB", "Ba":
-			return 80
-		case "bB", "Bb":
-			return 80
-		}
-		return 80
-	case typeHour:
-		switch pair {
-		case "hK", "Kh":
-			return 20
-		case "Hk", "kH":
-			return 20
-		case "hH", "Hh":
-			return 100
-		case "Kk", "kK":
-			return 100
-		case "hk", "kh":
-			return 120
-		case "HK", "KH":
-			return 120
-		}
-		return 100
-	case typeDay:
-		return 500 // d <-> g
-	case typeSecond:
-		return 50 // s <-> A
+	if f.len <= 6 {
+		return t[f.len-1]
 	}
-	return 100
+	if t[5] > 0 {
+		return t[5] + (f.len - 6)
+	}
+	return t[5]
 }
 
-// lengthClass reports the length class of a field
-// length for distance and adjustment: month and
-// quarter distinguish 1, 2, and textual lengths; day
-// distinguishes 1 from padded lengths; year length 2
-// is its own class; era distinguishes abbreviated,
-// wide, and narrow; weekday distinguishes numeric from
-// textual.
-func lengthClass(typ fieldType, char byte, length int) int {
-	switch typ {
-	case typeYear:
-		if length == 2 {
-			return 1
-		}
-		return 0
-	case typeMonth, typeQuarter:
-		switch {
-		case length <= 1:
-			return 0
-		case length == 2:
-			return 1
-		default:
-			return 2
-		}
-	case typeDay:
-		switch {
-		case length <= 1:
-			return 0
-		case length == 2:
-			return 1
-		default:
-			return 2
-		}
-	case typeWeekday:
-		if char == 'E' || length >= 3 {
-			return 1
-		}
-		return 0
-	case typeEra:
-		switch {
-		case length <= 3:
-			return 0
-		case length == 4:
-			return 1
-		default:
-			return 2
-		}
-	case typeDayPeriod:
-		return 1
+func isNumericField(f skelField) bool { return typeValue(f) > 0 }
+
+// effectiveFields returns skeleton or candidate key
+// fields with ICU implied fields applied: a fractional
+// second implies a seconds field, and a 12-hour field
+// implies an am/pm day period.
+func effectiveFields(fields map[fieldType]skelField, implyDayPeriod, implySecond bool) map[fieldType]skelField {
+	out := make(map[fieldType]skelField, len(fields)+2)
+	for typ, f := range fields {
+		out[typ] = f
 	}
-	return 0
+	if implySecond {
+		if _, hasFrac := out[typeFractional]; hasFrac {
+			if _, hasSec := out[typeSecond]; !hasSec {
+				if _, hasMin := out[typeMinute]; hasMin {
+					out[typeSecond] = skelField{'s', 1}
+				}
+			}
+		}
+	}
+	if implyDayPeriod {
+		if hf, ok := out[typeHour]; ok && (hf.char == 'h' || hf.char == 'K') {
+			if _, hasDP := out[typeDayPeriod]; !hasDP {
+				out[typeDayPeriod] = skelField{'a', 1}
+			}
+		}
+	}
+	return out
 }
 
-func effectiveLength(typ fieldType, char byte, length int) int {
-	if typ == typeWeekday && char == 'E' && length < 3 {
-		return 3
-	}
-	return length
-}
-
-// lengthDistance returns the distance between a pattern
-// field length and a skeleton field length.
-func lengthDistance(typ fieldType, pf, sf skelField) int {
-	switch typ {
-	case typeHour, typeMinute, typeSecond, typeFractional:
-		return 0
-	}
-	pl := effectiveLength(typ, pf.char, pf.len)
-	sl := effectiveLength(typ, sf.char, sf.len)
-	d := pl - sl
-	if d < 0 {
-		d = -d
-	}
-	pc := lengthClass(typ, pf.char, pf.len)
-	sc := lengthClass(typ, sf.char, sf.len)
-	if pc == sc {
-		if typ == typeWeekday && pc == 1 {
-			return d * weekdayLengthUnit
-		}
-		if (typ == typeMonth || typ == typeQuarter) && pc == 2 {
-			return d * monthTextualUnit
-		}
-		return d * lengthUnit
-	}
-	switch typ {
-	case typeMonth, typeQuarter:
-		if pc <= 1 && sc <= 1 {
-			return lengthUnit // 1 <-> 2 numeric lengths
-		}
-		if pc <= 1 && sc == 2 {
-			// A numeric pattern month satisfies a textual
-			// request at small distance (CJK numeric
-			// month patterns).
-			return monthLengthCross12 + d*lengthUnit
-		}
-		return monthLengthCross + d*lengthUnit
-	case typeDay:
-		if pf.len <= 2 && sf.len <= 2 {
-			return 0
-		}
-		if pf.len >= 3 && sf.len >= 3 {
-			return d * lengthUnit
-		}
-		return dayLengthCross + d*lengthUnit
-	case typeEra:
-		cd := pc - sc
-		if cd < 0 {
-			cd = -cd
-		}
-		return lengthCross + cd*textualLengthUnit + d*lengthUnit
-	}
-	return lengthCross + d*lengthUnit
-}
-
-// distance scores a candidate against skeleton fields.
-func (e *skelEngine) distance(c *candidate, skel map[fieldType]skelField) int {
+// distance scores a candidate against skeleton fields
+// with the ICU DateTimeMatcher distance: per field
+// type, the absolute type-value difference when both
+// sides carry the field, 4096 when the candidate lacks
+// a requested field, and 65536 when the candidate
+// carries an unrequested field. The second and third
+// results are the missing- and extra-field masks.
+func (e *skelEngine) distance(c *candidate, sf *skeletonFields, skel map[fieldType]skelField) (int, int, int) {
+	effSkel := effectiveFields(skel, sf == nil || !sf.fromJ, true)
+	effKey := effectiveFields(c.keyFields, true, false)
 	dist := 0
-	_, hasFrac := skel[typeFractional]
-	patSecond, hasPatSecond := c.fields[typeSecond]
-	skelSecond, hasSkelSecond := skel[typeSecond]
-	fracSatisfied := hasFrac && hasPatSecond && patSecond.char == 's' && (!hasSkelSecond || skelSecond.char == 's')
+	missing := 0
+	extra := 0
 	for typ := fieldType(0); typ < typeCount; typ++ {
-		pf, hasP := c.distFields[typ]
-		sf, hasS := skel[typ]
+		kf, hasK := effKey[typ]
+		sfld, hasS := effSkel[typ]
 		switch {
-		case hasP && hasS:
-			if typ == typeZone && pf.char != sf.char {
-				dist += missingDistance[typ] + extraDistance[typ]
-				continue
+		case hasK && hasS:
+			d := typeValue(sfld) - typeValue(kf)
+			if d < 0 {
+				d = -d
 			}
-			dist += substitutionDistance(typ, pf.char, sf.char)
-			if typ == typeMonth && sf.len <= 2 {
-				if pat, ok := c.fields[typ]; ok && pat.len < pf.len {
-					pf = pat
-				}
-			}
-			dist += lengthDistance(typ, pf, sf)
-		case hasS && !hasP:
-			if typ == typeFractional && fracSatisfied {
-				dist += fractionalSatisfied
-				continue
-			}
-			dist += missingDistance[typ]
-		case hasP && !hasS:
-			if typ == typeSecond && fracSatisfied {
-				continue // s field kept to carry fractional seconds
-			}
-			if typ == typeDayPeriod {
-				if hf, ok := skel[typeHour]; ok && (hf.char == 'h' || hf.char == 'K') {
-					// Day period required by 12-hour field;
-					// the plain am/pm form is preferred.
-					if pf.char != 'a' {
-						dist += 30
-					}
-					continue
-				}
-			}
-			dist += extraDistance[typ]
+			dist += d
+		case hasS:
+			dist += 4096
+			missing |= 1 << icuFieldIndex[typ]
+		case hasK:
+			dist += 65536
+			extra |= 1 << icuFieldIndex[typ]
 		}
 	}
-	return dist
+	return dist, missing, extra
+}
+
+// yearLengthCompatible reports whether a candidate
+// year length can serve the skeleton year: when both
+// years are numeric, length 2 must match length 2.
+func yearLengthCompatible(c *candidate, skel map[fieldType]skelField) bool {
+	sf, hasS := skel[typeYear]
+	kf, hasK := c.keyFields[typeYear]
+	if !hasS || !hasK {
+		return true
+	}
+	if !isNumericField(sf) || !isNumericField(kf) {
+		return true
+	}
+	return (kf.len == 2) == (sf.len == 2)
 }
 
 // bestCandidate returns the lowest-distance candidate
-// for one skeleton part.
-func (e *skelEngine) bestCandidate(skel map[fieldType]skelField) *candidate {
+// for one skeleton part, iterating in ICU candidate
+// order. A later candidate replaces the best only on
+// a strictly smaller distance, or on an equal distance
+// with a larger missing-field mask. The second and
+// third results are the best candidate missing- and
+// extra-field masks.
+func (e *skelEngine) bestCandidate(sf *skeletonFields, skel map[fieldType]skelField) (*candidate, int, int) {
 	var best *candidate
 	bestDist := int(^uint(0) >> 1)
+	bestMissing := -1
+	bestExtra := 0
 	for _, c := range e.candidates {
-		d := e.distance(c, skel)
-		if d < bestDist {
+		if !yearLengthCompatible(c, skel) {
+			continue
+		}
+		d, missing, extra := e.distance(c, sf, skel)
+		if d < bestDist || (d == bestDist && missing > bestMissing) {
 			bestDist = d
+			bestMissing = missing
+			bestExtra = extra
 			best = c
+			if d == 0 {
+				break
+			}
 		}
 	}
-	return best
+	return best, bestMissing, bestExtra
 }
 
 // adjustedField computes the output field for a pattern
-// field whose type the skeleton requests. setNumeric
-// requests that numeric month, day, and quarter lengths
-// take the skeleton lengths (see adjustCandidate).
-func (e *skelEngine) adjustedField(typ fieldType, pf, sf skelField, sfAll *skeletonFields, keyLen int, dayMonthTrigger bool) skelField {
-	monthSkelLen := 0
-	if mf, ok := sfAll.fields[typeMonth]; ok {
-		monthSkelLen = mf.len
-	}
+// field whose type the skeleton requests, following
+// ICU adjustFieldTypes: hour, minute, and second
+// lengths always keep the pattern length; month, hour,
+// and weekday keep the pattern char; year keeps the
+// pattern char, upgraded to Y for a Y request; other
+// types take the request char. Lengths keep the
+// pattern length when the candidate key length equals
+// the request length, and take the request length
+// otherwise. Standard
+// candidates (skeleton not specified) take the request
+// length outside hour, minute, and second. Weekday
+// c/e requests take the request length, and an E
+// pattern char becomes e below length 3.
+func (e *skelEngine) adjustedField(typ fieldType, pf, sf skelField, sfAll *skeletonFields, keyLen int, standard bool) skelField {
+	char := sf.char
 	switch typ {
-	case typeEra:
-		if lengthClass(typ, 'G', sf.len) >= lengthClass(typ, 'G', pf.len) {
-			return skelField{'G', sf.len}
-		}
-		return skelField{'G', pf.len}
+	case typeMonth, typeHour, typeWeekday:
+		char = pf.char
 	case typeYear:
-		char := byte('y')
-		if sf.char == 'Y' || pf.char == 'Y' {
+		char = pf.char
+		if sf.char == 'Y' && pf.char == 'y' {
 			char = 'Y'
 		}
-		length := sf.len
-		if e.buddhist && (sf.len == 3 || sf.len == 4) {
-			if _, hasEra := sfAll.fields[typeEra]; !hasEra {
-				length = pf.len
-			}
-		}
-		return skelField{char, length}
-	case typeQuarter:
-		return skelField{sf.char, numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger, monthSkelLen)}
-	case typeMonth:
-		length := numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger, monthSkelLen)
-		if pf.len < sf.len && pf.len != keyLen && sf.len <= 2 {
-			length = sf.len
-		}
-		if pf.char != sf.char && pf.len <= 2 && sf.len <= 2 && keyLen == sf.len && dayMonthTrigger {
-			length = sf.len
-		}
-		if dayMonthTrigger && pf.len <= 2 && sf.len <= 2 && keyLen == sf.len {
-			length = sf.len
-		}
-		return skelField{pf.char, length}
-	case typeDay:
-		return skelField{sf.char, numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger, monthSkelLen)}
-	case typeWeekday:
-		return adjustedWeekday(pf, sf)
-	case typeDayPeriod:
-		return skelField{sf.char, sf.len}
-	case typeHour:
-		return skelField{pf.char, pf.len}
-	case typeMinute:
-		return skelField{pf.char, pf.len}
-	case typeSecond:
-		if sf.char == 'A' {
-			return skelField{'A', pf.len}
-		}
-		return skelField{'s', pf.len}
-	case typeFractional:
-		return skelField{'S', sf.len}
-	case typeZone:
-		return skelField{pf.char, sf.len}
-	default:
-		return skelField{pf.char, sf.len}
 	}
-}
-
-// numericAdjustedLen adjusts a month, day, or quarter
-// length. Textual skeleton lengths set the length,
-// except that a numeric month pattern keeps its length
-// (ja "M月" against MMM). Textual pattern lengths are
-// kept against numeric requests. Numeric lengths take
-// the skeleton length when the candidate skeleton
-// length differs from the requested length; a day
-// length of 1 is kept against requests of 3 or more,
-// and a day length follows the skeleton when the
-// month skeleton length differs in a year pattern.
-func numericAdjustedLen(typ fieldType, pf, sf skelField, keyLen int, dayMonthTrigger bool, monthSkelLen int) int {
-	pc := lengthClass(typ, pf.char, pf.len)
-	sc := lengthClass(typ, sf.char, sf.len)
-	textual := (typ == typeDay && sc == 2) || (typ != typeDay && sc == 2)
-	patTextual := (typ == typeDay && pc == 2) || (typ != typeDay && pc == 2)
+	length := pf.len
 	switch {
-	case textual:
-		if typ == typeMonth && pf.char == 'M' && pf.len < 3 {
-			return pf.len
+	case typ == typeHour || typ == typeMinute || typ == typeSecond:
+		length = pf.len
+	case typ == typeWeekday && (sf.char == 'c' || sf.char == 'e') && sf.len <= 2:
+		if char == 'E' {
+			char = 'e'
 		}
-		if typ == typeQuarter && pf.len < 3 {
-			return pf.len
-		}
-		if typ == typeDay {
-			switch {
-			case pf.len >= 3:
-				return sf.len
-			case pf.len == 2 && pf.len != keyLen && monthSkelLen == 2:
-				return sf.len
-			case pf.len == 2:
-				return 2
-			case keyLen == 1 && monthSkelLen == 2:
-				return sf.len
-			default:
-				return 1
-			}
-		}
-		return sf.len
-	case patTextual:
-		return pf.len
+		length = sf.len
+	case standard:
+		length = sf.len
+	case keyLen == sf.len || isNumericField(pf) != isNumericField(sf):
+		length = pf.len
+	default:
+		length = sf.len
 	}
-	if typ == typeDay {
-		switch {
-		case sf.len > pf.len && pf.len != keyLen:
-			return sf.len
-		case sf.len < pf.len && pf.len == keyLen:
-			return sf.len
-		case sf.len == 2 && pf.len == 1:
-			return 2
-		case dayMonthTrigger:
-			return sf.len
-		default:
-			return pf.len
-		}
-	}
-	if keyLen != sf.len {
-		return sf.len
-	}
-	return pf.len
-}
-
-func adjustedWeekday(pf, sf skelField) skelField {
-	numeric := (sf.char == 'e' || sf.char == 'c') && sf.len <= 2
-	if numeric {
-		if pf.char == 'E' {
-			return skelField{'e', sf.len}
-		}
-		return skelField{pf.char, sf.len}
-	}
-	length := sf.len
-	if length < 3 {
+	if typ == typeWeekday && sf.char == 'E' && length < 3 {
 		length = 3
 	}
-	return skelField{pf.char, length}
+	if typ == typeYear && e.buddhist && (sf.len == 3 || sf.len == 4) {
+		if _, hasEra := sfAll.fields[typeEra]; !hasEra {
+			length = pf.len
+		}
+	}
+	return skelField{char, length}
 }
 
 // appendFieldPattern returns the field pattern used
@@ -1042,7 +960,11 @@ func appendFieldPattern(typ fieldType, sf skelField) string {
 	case typeDayOfWeekInMonth:
 		return strings.Repeat("F", sf.len)
 	case typeWeekday:
-		return strings.Repeat("c", adjustedWeekday(skelField{'c', 3}, sf).len)
+		length := sf.len
+		if sf.char != 'c' && sf.char != 'e' && length < 3 {
+			length = 3
+		}
+		return strings.Repeat("c", length)
 	case typeDayPeriod:
 		return strings.Repeat(string(sf.char), sf.len)
 	case typeHour:
@@ -1206,26 +1128,6 @@ func (e *skelEngine) adjustCandidate(c *candidate, sf *skeletonFields, skel map[
 	skelSecond, hasSkelSecond := skel[typeSecond]
 	fracSatisfied := hasFrac && hasPatSecond && patSecond.char == 's' && (!hasSkelSecond || skelSecond.char == 's')
 
-	// Numeric month, day, and quarter lengths take the
-	// skeleton lengths when the candidate skeleton
-	// length for the field differs from the requested
-	// length (see numericAdjustedLen).
-	monthKeyDiffers := false
-	if df, ok := c.keyFields[typeMonth]; ok {
-		if sfld, ok := skel[typeMonth]; ok && (df.len != sfld.len || df.char != sfld.char) {
-			monthKeyDiffers = true
-		}
-	}
-	_, candidateHasYear := c.fields[typeYear]
-	dayGroupSet := false
-	if df, ok := c.keyFields[typeDay]; ok {
-		if sfld, ok := skel[typeDay]; ok && df.len != sfld.len && sfld.len == 2 {
-			if pf, ok := c.fields[typeDay]; ok && pf.len >= 2 {
-				dayGroupSet = true
-			}
-		}
-	}
-
 	// Adjust pattern fields the skeleton requests, and
 	// mark fields it does not request for removal.
 	remove := map[int]bool{}
@@ -1262,22 +1164,9 @@ func (e *skelEngine) adjustCandidate(c *candidate, sf *skeletonFields, skel map[
 		if df, ok := c.keyFields[typ]; ok {
 			keyLen = df.len
 		}
-		trigger := monthKeyDiffers && candidateHasYear
-		if typ == typeMonth && dayGroupSet {
-			trigger = true
-		}
-		adj := e.adjustedField(typ, skelField{p.field, p.count}, sfld, sf, keyLen, trigger)
+		adj := e.adjustedField(typ, skelField{p.field, p.count}, sfld, sf, keyLen, c.standard)
 		if typ == typeHour && sf.fromJ {
 			adj.char = sf.preferred
-			if (sf.preferred == 'h' || sf.preferred == 'K') && adj.len < 2 {
-				// J pads the hour to two digits unless
-				// a letter literal follows it directly
-				// (ko "h시", ja "H時").
-				followedByLetter := i+1 < len(parts) && parts[i+1].literal && hasLetter(parts[i+1].lit)
-				if !followedByLetter {
-					adj.len = 2
-				}
-			}
 		}
 		parts[i] = ppart{field: adj.char, count: adj.len}
 	}
@@ -1285,37 +1174,22 @@ func (e *skelEngine) adjustCandidate(c *candidate, sf *skeletonFields, skel map[
 		parts = removeMarkedFields(parts, remove)
 	}
 	pattern := renderParts(parts)
-	// Insert fractional seconds after the seconds field.
-	fracInserted := false
-	if hasFrac && fracSatisfied {
-		for i, p := range parts {
-			if !p.literal && p.field == 's' {
-				ins := []ppart{{literal: true, lit: e.decimalSep, raw: e.decimalSep}, {field: 'S', count: skel[typeFractional].len}}
-				parts = append(parts[:i+1], append(ins, parts[i+1:]...)...)
-				fracInserted = true
-				break
-			}
-		}
-		if fracInserted {
-			pattern = renderParts(parts)
-		}
+	return pattern
+}
+
+// insertFractional inserts a fractional-second field
+// after the seconds field of a pattern.
+func insertFractional(pattern string, length int, decimalSep string) string {
+	parts, err := parsePatternParts(pattern)
+	if err != nil {
+		return pattern
 	}
-	// Append missing fields in skeleton order.
-	for _, typ := range sf.order {
-		sfld, ok := skel[typ]
-		if !ok {
-			continue
+	for i, p := range parts {
+		if !p.literal && p.field == 's' {
+			ins := []ppart{{literal: true, lit: decimalSep, raw: decimalSep}, {field: 'S', count: length}}
+			parts = append(parts[:i+1], append(ins, parts[i+1:]...)...)
+			return renderParts(parts)
 		}
-		if _, present := c.fields[typ]; present {
-			continue
-		}
-		if typ == typeFractional && fracInserted {
-			continue
-		}
-		pattern = e.appendField(pattern, typ, sfld, sf, timePart)
-	}
-	if wf, ok := skel[typeWeekday]; ok && (wf.char == 'e' || wf.char == 'c') && wf.len >= 3 {
-		pattern = stripWeekdayParens(pattern)
 	}
 	return pattern
 }
@@ -1373,10 +1247,7 @@ func (e *skelEngine) appendPatternFor(typ fieldType, sf skelField, sfAll *skelet
 			if p.literal || fieldTypeOf[p.field] != typ {
 				continue
 			}
-			adj := e.adjustedField(typ, skelField{p.field, p.count}, sf, sfAll, p.count, true)
-			if typ == typeMonth && p.count <= 2 && sf.len <= 2 && adj.len < p.count {
-				adj.len = p.count
-			}
+			adj := e.adjustedField(typ, skelField{p.field, p.count}, sf, sfAll, p.count, false)
 			parts[i] = ppart{field: adj.char, count: adj.len}
 		}
 		return renderParts(parts)
@@ -1384,8 +1255,11 @@ func (e *skelEngine) appendPatternFor(typ fieldType, sf skelField, sfAll *skelet
 	return appendFieldPattern(typ, sf)
 }
 
-func (e *skelEngine) appendField(pattern string, typ fieldType, sf skelField, sfAll *skeletonFields, timePart bool) string {
-	fieldPat := e.appendPatternFor(typ, sf, sfAll)
+// appendWithPattern appends a sub-pattern for one
+// field type to a pattern using the locale appendItems
+// format, or ICU's bracketed fallback format when no
+// append item exists for the field.
+func (e *skelEngine) appendWithPattern(pattern string, typ fieldType, fieldPat string, timePart bool) string {
 	if pattern == "" {
 		return fieldPat
 	}
@@ -1401,37 +1275,71 @@ func (e *skelEngine) appendField(pattern string, typ fieldType, sf skelField, sf
 	return pattern + " \u251c" + name + ": " + fieldPat + "\u2524"
 }
 
-// candidateMissesField reports whether a candidate
-// pattern lacks a field type the skeleton requests.
-// Fractional seconds count as present when the pattern
-// seconds field can carry them.
-func (e *skelEngine) candidateMissesField(c *candidate, skel map[fieldType]skelField) bool {
-	patSecond, hasPatSecond := c.fields[typeSecond]
-	skelSecond, hasSkelSecond := skel[typeSecond]
-	fracSatisfied := hasPatSecond && patSecond.char == 's' && (!hasSkelSecond || skelSecond.char == 's')
-	for typ := range skel {
-		if _, ok := c.fields[typ]; ok {
-			continue
-		}
-		if typ == typeFractional && fracSatisfied {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
 // matchPart returns the best pattern for one skeleton
-// part (date or time fields).
+// part (date or time fields), following ICU
+// getBestAppending: the best candidate is adjusted,
+// then missing fields are matched as a sub-skeleton
+// and appended with the append format of the highest
+// covered field, until no field is missing.
 func (e *skelEngine) matchPart(sf *skeletonFields, skel map[fieldType]skelField, timePart bool) (string, error) {
 	if len(skel) == 0 {
 		return "", nil
 	}
-	best := e.bestCandidate(skel)
+	best, missing, _ := e.bestCandidate(sf, skel)
 	if best.countVariant {
 		return "", &SkeletonError{Skeleton: sf.original, Offset: 0, Msg: "week field combination matches a plural-count format"}
 	}
-	return e.adjustCandidate(best, sf, skel, timePart), nil
+	pattern := e.adjustCandidate(best, sf, skel, timePart)
+	fracBit := 1 << icuFieldIndex[typeFractional]
+	secondBit := 1 << icuFieldIndex[typeSecond]
+	for missing != 0 {
+		if missing&fracBit != 0 && missing&secondBit == 0 {
+			if inserted := insertFractional(pattern, skel[typeFractional].len, e.decimalSep); inserted != pattern {
+				pattern = inserted
+				missing &^= fracBit
+				continue
+			}
+		}
+		subSkel := map[fieldType]skelField{}
+		for typ, f := range effectiveFields(skel, !sf.fromJ, true) {
+			if missing&(1<<icuFieldIndex[typ]) != 0 {
+				subSkel[typ] = f
+			}
+		}
+		sub, subMissing, _ := e.bestCandidate(sf, subSkel)
+		if sub.countVariant {
+			return "", &SkeletonError{Skeleton: sf.original, Offset: 0, Msg: "week field combination matches a plural-count format"}
+		}
+		subPattern := e.adjustCandidate(sub, sf, skel, timePart)
+		covered := missing &^ subMissing
+		if covered == 0 {
+			// The sub-candidate covered no missing
+			// field; append the highest missing
+			// field directly.
+			typ := highestFieldType(missing)
+			subPattern = e.appendPatternFor(typ, skel[typ], sf)
+			covered = 1 << icuFieldIndex[typ]
+			subMissing = missing &^ covered
+		}
+		pattern = e.appendWithPattern(pattern, highestFieldType(covered), subPattern, timePart)
+		missing = subMissing
+	}
+	if wf, ok := skel[typeWeekday]; ok && (wf.char == 'e' || wf.char == 'c') && wf.len >= 3 {
+		pattern = stripWeekdayParens(pattern)
+	}
+	return pattern, nil
+}
+
+// highestFieldType returns the field type with the
+// highest ICU field index set in a field mask.
+func highestFieldType(mask int) fieldType {
+	best := typeEra
+	for typ := fieldType(0); typ < typeCount; typ++ {
+		if mask&(1<<icuFieldIndex[typ]) != 0 {
+			best = typ
+		}
+	}
+	return best
 }
 
 func isDateType(typ fieldType) bool {
@@ -1538,8 +1446,8 @@ func bestPatternUncached(loc locale.Locale, skeleton string) (string, error) {
 	// used whole; otherwise the skeleton splits into
 	// date and time parts (weekday to the date part)
 	// and the patterns combine.
-	best := e.bestCandidate(sf.fields)
-	if !e.candidateMissesField(best, sf.fields) {
+	best, missing, extra := e.bestCandidate(sf, sf.fields)
+	if missing == 0 && extra == 0 {
 		if best.countVariant {
 			return "", &SkeletonError{Skeleton: sf.original, Offset: 0, Msg: "week field combination matches a plural-count format"}
 		}
