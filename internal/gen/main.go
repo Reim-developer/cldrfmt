@@ -106,6 +106,12 @@ func main() {
 	if err := g.writeCalendars(filepath.Join(*outDir, "calendars.go"), locales); err != nil {
 		fatal(err)
 	}
+	if err := g.writeUnits(filepath.Join(*outDir, "units.go"), locales); err != nil {
+		fatal(err)
+	}
+	if err := g.writeLists(filepath.Join(*outDir, "lists.go"), locales); err != nil {
+		fatal(err)
+	}
 	fmt.Printf("gen: wrote tables for %d locales from CLDR %s\n", len(locales), cldrVersion)
 }
 
@@ -124,6 +130,7 @@ type generator struct {
 	weekMinDays   map[string]string
 	numberSystems map[string]map[string]any
 	metazoneInfo  map[string]any
+	xmlCache      map[string]*xmlLocaleFile
 }
 
 func (g *generator) readJSON(rel string) (map[string]any, error) {
