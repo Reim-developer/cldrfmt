@@ -5,6 +5,8 @@ newest first.
 
 ## Unreleased
 
+## 0.1.0 — 2026-12-09
+
 - Number formatting: decimal, percent, currency,
   accounting, scientific, and compact formats from CLDR
   patterns, plus LDML pattern compilation with grouping,
