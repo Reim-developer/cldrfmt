@@ -525,7 +525,7 @@ func firstNonEmpty(values ...string) string {
 // Gregorian combining patterns over a calendar's
 // standard combining pattern when the calendar defines
 // no atTime pattern for the style.
-func fillFromGregorian(cd, cdLocale, greg, gregLocale *calendarData) {
+func fillFromGregorian(cd, cdLocale, greg, gregLocale *calendarData, rootSynth, rootGregAF map[string]string, cal string) {
 	// A calendar whose locale chain defines no
 	// date-time combining patterns at all takes the
 	// locale's Gregorian patterns, as in ICU; root
@@ -568,11 +568,7 @@ func fillFromGregorian(cd, cdLocale, greg, gregLocale *calendarData) {
 			cd.DateTimeFmt[si],
 		)
 	}
-	for k, v := range greg.AvailableFormats {
-		if _, ok := cd.AvailableFormats[k]; !ok {
-			cd.AvailableFormats[k] = v
-		}
-	}
+	cd.AvailableFormats = mergeAvailableFormats(cd, cdLocale, greg, gregLocale, rootSynth, rootGregAF, cal)
 	for k, v := range greg.AppendItems {
 		if _, ok := cd.AppendItems[k]; !ok {
 			cd.AppendItems[k] = v
@@ -590,10 +586,555 @@ func fillFromGregorian(cd, cdLocale, greg, gregLocale *calendarData) {
 	}
 }
 
+
+// mergeAvailableFormats resolves a calendar's
+// available formats following ICU's data build and
+// resource fallback: the locale's calendar formats
+// win; below them sit the locale's Gregorian formats
+// delivered through the Gregorian fallback, the root
+// calendar formats synthesized from the root
+// Gregorian formats, and the root Gregorian formats.
+// A locale whose chain defines no calendar formats
+// takes formats synthesized from its Gregorian
+// formats.
+func mergeAvailableFormats(cd, cdLocale, greg, gregLocale *calendarData, rootSynth, rootGregAF map[string]string, cal string) map[string]string {
+	out := map[string]string{}
+	apply := func(m map[string]string) {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	if len(cdLocale.AvailableFormats) == 0 {
+		apply(rootSynth)
+		apply(cd.AvailableFormats)
+		apply(synthesizeAF(greg.AvailableFormats, cal))
+		return out
+	}
+	// ICU resource fallback delivers the root Gregorian
+	// formats first, then the root calendar formats
+	// synthesized from them, then the locale's
+	// Gregorian formats, and finally the locale's
+	// calendar formats; the format sink keeps the
+	// first format delivered for each skeleton, so
+	// later layers here override earlier ones.
+	// Gregorian plural-count formats are not delivered
+	// through the Gregorian fallback, and a locale
+	// Gregorian era format also delivers the matching
+	// era-less year format.
+	apply(blockedByCalendar(withoutCountVariants(rootGregAF), cdLocale.AvailableFormats, false))
+	apply(rootSynth)
+	apply(blockedByRootCalendar(blockedByCalendar(gregorianFallbackFormats(gregLocale.AvailableFormats), cdLocale.AvailableFormats, true), rootSynth))
+	apply(cd.AvailableFormats)
+	return out
+}
+
+// blockedByCalendar drops Gregorian formats the
+// locale's calendar formats already cover: ICU's
+// Gregorian fallback does not deliver a Gregorian
+// format whose skeleton a locale calendar format
+// covers (same field set, era included, with the
+// same non-year field lengths for locale formats),
+// unless the calendar format's pattern carries an
+// era field the Gregorian pattern lacks.
+func blockedByCalendar(m, calAF map[string]string, exact bool) map[string]string {
+	type cover struct {
+		skel string
+		era  bool
+	}
+	var covers []cover
+	for k, pat := range calAF {
+		covers = append(covers, cover{skeletonSignature(k, exact), patternHasEra(pat)})
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		sig := skeletonSignature(k, exact)
+		era := patternHasEra(v)
+		blocked := false
+		for _, c := range covers {
+			if c.skel == sig && (!c.era || era) {
+				blocked = true
+				break
+			}
+		}
+		if !blocked {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// blockedByRootCalendar drops locale Gregorian
+// formats whose skeleton field set a root calendar
+// format covers: ICU's resource fallback delivers
+// the root calendar formats before the locale
+// Gregorian formats, and the fallback does not
+// deliver a Gregorian format for a covered field
+// set. Era formats are exempt: the fallback
+// delivers them ahead of the root calendar formats.
+func blockedByRootCalendar(m, rootSynth map[string]string) map[string]string {
+	covered := map[string]bool{}
+	for _, pat := range rootSynth {
+		covered[patternSignature(pat)] = true
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if covered[patternSignature(v)] && !skeletonHasEra(k) {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// patternSignature returns a pattern's field
+// signature: its field letters with their lengths,
+// in pattern order.
+func patternSignature(pattern string) string {
+	var b strings.Builder
+	for i := 0; i < len(pattern); {
+		c := pattern[i]
+		if c == '\'' {
+			i++
+			for i < len(pattern) && pattern[i] != '\'' {
+				i++
+			}
+			i++
+			continue
+		}
+		if _, ok := fieldTypeCode[c]; !ok {
+			i++
+			continue
+		}
+		j := i
+		for j < len(pattern) && pattern[j] == c {
+			j++
+		}
+		b.WriteByte(c)
+		b.WriteByte(byte(j - i))
+		i = j
+	}
+	return b.String()
+}
+
+// skeletonHasEra reports whether an available-format
+// skeleton key uses the era field.
+func skeletonHasEra(key string) bool {
+	if i := strings.Index(key, "-count-"); i >= 0 {
+		key = key[:i]
+	}
+	return strings.Contains(key, "G")
+}
+
+// skeletonSignature returns an available-format
+// skeleton key's field signature: the sorted field
+// type codes, each followed by its field length
+// when exact is true (the year length is always
+// excluded, as calendar formats carry four-digit
+// year skeletons for the same fields).
+func skeletonSignature(key string, exact bool) string {
+	if i := strings.Index(key, "-count-"); i >= 0 {
+		key = key[:i]
+	}
+	lengths := map[byte]int{}
+	for i := 0; i < len(key); {
+		c := key[i]
+		t, ok := fieldTypeCode[c]
+		if !ok {
+			i++
+			continue
+		}
+		j := i
+		for j < len(key) && key[j] == c {
+			j++
+		}
+		if _, seen := lengths[t]; !seen {
+			lengths[t] = j - i
+		}
+		i = j
+	}
+	codes := make([]byte, 0, len(lengths))
+	for t := range lengths {
+		codes = append(codes, t)
+	}
+	sort.Slice(codes, func(i, j int) bool { return codes[i] < codes[j] })
+	var b strings.Builder
+	for _, t := range codes {
+		b.WriteByte(t)
+		if exact && t != 1 {
+			b.WriteByte(byte(lengths[t]))
+		}
+	}
+	return b.String()
+}
+
+// patternHasEra reports whether a pattern uses the
+// era field.
+func patternHasEra(pattern string) bool {
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\'' {
+			i++
+			for i < len(pattern) && pattern[i] != '\'' {
+				i++
+			}
+			continue
+		}
+		if pattern[i] == 'G' {
+			return true
+		}
+	}
+	return false
+}
+
+// fieldTypeCode maps an LDML field letter to a field
+// type code for skeletonSignature.
+var fieldTypeCode = map[byte]byte{
+	'G': 0,
+	'y': 1, 'Y': 1, 'u': 1, 'r': 1,
+	'Q': 2, 'q': 2,
+	'M': 3, 'L': 3,
+	'w': 4,
+	'W': 5,
+	'E': 6, 'e': 6, 'c': 6,
+	'd': 7,
+	'D': 8,
+	'F': 9,
+	'a': 10, 'b': 10, 'B': 10,
+	'h': 11, 'H': 11, 'K': 11, 'k': 11,
+	'm': 12,
+	's': 13,
+	'S': 14, 'A': 14,
+	'z': 15, 'Z': 15, 'X': 15, 'x': 15, 'V': 15, 'O': 15, 'v': 15,
+	'U': 16,
+}
+
+// withoutCountVariants drops plural-count format
+// variants from a format table.
+func withoutCountVariants(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if !strings.Contains(k, "-count-") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// gregorianFallbackFormats returns the locale
+// Gregorian formats delivered through ICU's Gregorian
+// fallback: plural-count variants are excluded, and
+// when the locale defines an era year format but no
+// plain year format, the era format also delivers
+// its era-less form as the year format.
+func gregorianFallbackFormats(m map[string]string) map[string]string {
+	out := withoutCountVariants(m)
+	if _, ok := out["y"]; !ok {
+		if gy, ok := out["Gy"]; ok {
+			if y := removeEraField(gy); y != "" {
+				out["y"] = y
+			}
+		}
+	}
+	return out
+}
+
+// removeEraField removes the era field (and one
+// adjacent space) from a pattern, returning "" when
+// the pattern has no era field or nothing remains.
+func removeEraField(pattern string) string {
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\'' {
+			i++
+			for i < len(pattern) && pattern[i] != '\'' {
+				i++
+			}
+			continue
+		}
+		if pattern[i] != 'G' {
+			continue
+		}
+		j := i
+		for j < len(pattern) && pattern[j] == 'G' {
+			j++
+		}
+		start, end := i, j
+		if end < len(pattern) && pattern[end] == ' ' {
+			end++
+		} else if start > 0 && pattern[start-1] == ' ' {
+			start--
+		}
+		out := strings.TrimSpace(pattern[:start] + pattern[end:])
+		if out == "" {
+			return ""
+		}
+		return out
+	}
+	return ""
+}
+
+// afKeyInfo summarizes an available-format skeleton key.
+type afKeyInfo struct {
+	hasYear, hasEra, hasWeekday, hasQuarter bool
+	hasZone, hasMinute, hasSecond           bool
+	monthLen                                int
+	yearStart, yearEnd                      int
+	eraStart, eraEnd                        int
+	typeCount                               int
+}
+
+func afFieldType(c byte) int {
+	switch {
+	case c == 'G':
+		return 0
+	case strings.IndexByte("yYuUr", c) >= 0:
+		return 1
+	case c == 'Q' || c == 'q':
+		return 2
+	case c == 'M' || c == 'L':
+		return 3
+	case c == 'w':
+		return 4
+	case c == 'W':
+		return 5
+	case strings.IndexByte("Eec", c) >= 0:
+		return 6
+	case c == 'd' || c == 'g':
+		return 7
+	case c == 'D':
+		return 8
+	case c == 'F':
+		return 9
+	case strings.IndexByte("abB", c) >= 0:
+		return 10
+	case strings.IndexByte("hHKk", c) >= 0:
+		return 11
+	case c == 'm':
+		return 12
+	case c == 's' || c == 'A':
+		return 13
+	case c == 'S':
+		return 14
+	case strings.IndexByte("zZOvVXx", c) >= 0:
+		return 15
+	}
+	return -1
+}
+
+func parseAFKey(key string) afKeyInfo {
+	var info afKeyInfo
+	info.yearStart, info.eraStart = -1, -1
+	seen := map[int]bool{}
+	for i := 0; i < len(key); {
+		c := key[i]
+		typ := afFieldType(c)
+		if typ < 0 {
+			i++
+			continue
+		}
+		j := i
+		for j < len(key) && key[j] == c {
+			j++
+		}
+		if !seen[typ] {
+			seen[typ] = true
+			info.typeCount++
+		}
+		switch typ {
+		case 0:
+			info.hasEra = true
+			info.eraStart, info.eraEnd = i, j
+		case 1:
+			info.hasYear = true
+			info.yearStart, info.yearEnd = i, j
+		case 2:
+			info.hasQuarter = true
+		case 3:
+			info.monthLen = j - i
+		case 6:
+			info.hasWeekday = true
+		case 12:
+			info.hasMinute = true
+		case 13:
+			info.hasSecond = true
+		case 15:
+			info.hasZone = true
+		}
+		i = j
+	}
+	return info
+}
+
+// patternFieldRun finds the first run of a field type
+// in a pattern, skipping quoted literals. It returns
+// the run bounds, or -1 when absent.
+func patternFieldRun(pattern string, typ int) (int, int) {
+	for i := 0; i < len(pattern); {
+		c := pattern[i]
+		if c == '\'' {
+			if i+1 < len(pattern) && pattern[i+1] == '\'' {
+				i += 2
+				continue
+			}
+			i++
+			for i < len(pattern) && pattern[i] != '\'' {
+				i++
+			}
+			i++
+			continue
+		}
+		if afFieldType(c) == typ {
+			j := i
+			for j < len(pattern) && pattern[j] == c {
+				j++
+			}
+			return i, j
+		}
+		i++
+	}
+	return -1, -1
+}
+
+// insertEra inserts an era field before the year field
+// of a pattern.
+func insertEra(pattern string) string {
+	s, _ := patternFieldRun(pattern, 1)
+	if s < 0 {
+		return pattern
+	}
+	return pattern[:s] + "G " + pattern[s:]
+}
+
+// synthesizeAF derives a calendar's available formats
+// from Gregorian available formats, following ICU's
+// data build: plural-count and alt variants drop;
+// wide-month era and weekday formats drop; zone formats
+// with minutes or seconds drop; year formats gain an
+// era (the Gregorian era counterpart's pattern when
+// present) under a yyyy key. The Chinese calendar
+// instead rewrites the year as the related year r,
+// with the cyclic year U appended for wide months,
+// quarters, and the bare year.
+func synthesizeAF(src map[string]string, cal string) map[string]string {
+	out := map[string]string{}
+	chinese := cal == "chinese"
+	for key, pat := range src {
+		if strings.Contains(key, "-alt-") || strings.Contains(key, "-count-") {
+			continue
+		}
+		info := parseAFKey(key)
+		if info.monthLen >= 4 && (info.hasEra || info.hasWeekday) && !(info.hasYear && !info.hasEra) {
+			continue
+		}
+		if info.hasZone && (info.hasMinute || info.hasSecond) {
+			continue
+		}
+		if !info.hasYear {
+			out[key] = pat
+			continue
+		}
+		if chinese {
+			if info.hasEra {
+				if info.monthLen > 0 && info.monthLen <= 2 {
+					continue
+				}
+				out[key] = chineseEraPattern(pat, info)
+				continue
+			}
+			newKey := key[:info.yearStart] + "yyyy" + key[info.yearEnd:]
+			out[newKey] = chineseYearPattern(pat, info)
+			if key == "y" {
+				out["y"] = out[newKey]
+			}
+			continue
+		}
+		if info.hasEra {
+			out[key] = pat
+			continue
+		}
+		rest := key[:info.yearStart] + key[info.yearEnd:]
+		eraPat := ""
+		if gp, ok := src["Gy"+rest]; ok {
+			eraPat = gp
+		} else {
+			eraPat = insertEra(pat)
+		}
+		newKey := key[:info.yearStart] + "yyyy" + key[info.yearEnd:]
+		out[newKey] = eraPat
+		if key == "y" {
+			out["y"] = eraPat
+		}
+	}
+	return out
+}
+
+// chineseYearPattern rewrites a Gregorian year pattern
+// for the Chinese calendar: the year field becomes r,
+// with (U) appended for wide months, quarters, and the
+// bare year.
+func chineseYearPattern(pat string, info afKeyInfo) string {
+	s, e := patternFieldRun(pat, 1)
+	if s < 0 {
+		return pat
+	}
+	repl := "r"
+	if info.monthLen >= 4 || info.hasQuarter || info.typeCount == 1 {
+		repl = "r(U)"
+	}
+	return pat[:s] + repl + pat[e:]
+}
+
+// chineseEraPattern rewrites a Gregorian era-year
+// pattern for the Chinese calendar: the era field
+// becomes r and the year field is dropped, or becomes
+// (U) for wide months and quarters, or U when no other
+// field is present.
+func chineseEraPattern(pat string, info afKeyInfo) string {
+	gs, ge := patternFieldRun(pat, 0)
+	ys, ye := patternFieldRun(pat, 1)
+	if gs < 0 || ys < 0 {
+		return pat
+	}
+	out := pat[:gs] + "r" + pat[ge:]
+	// Recompute the year run after the era replacement.
+	ys, ye = patternFieldRun(out, 1)
+	if ys < 0 {
+		return out
+	}
+	wide := info.monthLen >= 4 || info.hasQuarter
+	switch {
+	case wide:
+		// Attach (U) directly to the r field.
+		out = out[:ys] + "(U)" + out[ye:]
+		out = strings.Replace(out, "r (U)", "r(U)", 1)
+		out = strings.Replace(out, "(U) r", "r(U)", 1)
+	case info.typeCount == 2:
+		out = out[:ys] + "U" + out[ye:]
+	default:
+		// Drop the year field and one adjacent space.
+		if ye < len(out) && out[ye] == ' ' {
+			out = out[:ys] + out[ye+1:]
+		} else if ys > 0 && out[ys-1] == ' ' {
+			out = out[:ys-1] + out[ye:]
+		} else {
+			out = out[:ys] + out[ye:]
+		}
+	}
+	return out
+}
+
 func (g *generator) writeCalendars(path string, locales []*localeData) error {
 	defaults, err := g.defaultCalendars(locales)
 	if err != nil {
 		return err
+	}
+	rootCals, err := g.mergedCalendars("root", true)
+	if err != nil {
+		return err
+	}
+	rootDP := rootCals.child("calendar", "gregorian").resolve().child("dayPeriods", "")
+	rootGreg := extractCalendar(rootCals.child("calendar", "gregorian").resolve(), rootDP)
+	rootSynth := map[string]map[string]string{}
+	for _, sc := range supportedCalendars {
+		rootSynth[sc.bcp47] = synthesizeAF(rootGreg.AvailableFormats, sc.bcp47)
 	}
 	var table []*calendarData
 	intern := map[string]int{}
@@ -638,7 +1179,7 @@ func (g *generator) writeCalendars(path string, locales []*localeData) error {
 				// locale's calendar does not define,
 				// ahead of the root calendar data.
 				cdLocale := extractCalendar(calsLocale.child("calendar", sc.cldr).resolve(), localeDP)
-				fillFromGregorian(cd, cdLocale, greg, gregLocale)
+				fillFromGregorian(cd, cdLocale, greg, gregLocale, rootSynth[sc.bcp47], rootGreg.AvailableFormats, sc.bcp47)
 			}
 			if sc.bcp47 == "japanese" {
 				for _, dst := range []struct {
