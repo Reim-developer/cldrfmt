@@ -57,13 +57,13 @@ var timestamps = []int64{
 	millis(2026, 1, 1, 0, 0, 0, 0),
 	millis(2026, 12, 31, 23, 59, 59, 999),
 	millis(2027, 1, 1, 0, 0, 0, 1),
-	millis(2024, 2, 29, 12, 0, 0, 0),   // leap day
+	millis(2024, 2, 29, 12, 0, 0, 0), // leap day
 	millis(2023, 2, 28, 23, 59, 59, 500),
-	millis(2026, 3, 8, 9, 59, 59, 0),   // US spring forward eve (UTC)
-	millis(2026, 3, 8, 10, 0, 0, 0),    // US spring forward
-	millis(2026, 11, 1, 5, 59, 59, 0),  // US fall back
+	millis(2026, 3, 8, 9, 59, 59, 0),  // US spring forward eve (UTC)
+	millis(2026, 3, 8, 10, 0, 0, 0),   // US spring forward
+	millis(2026, 11, 1, 5, 59, 59, 0), // US fall back
 	millis(2026, 11, 1, 7, 0, 0, 0),
-	millis(2026, 3, 29, 0, 59, 59, 0),  // EU spring forward
+	millis(2026, 3, 29, 0, 59, 59, 0), // EU spring forward
 	millis(2026, 3, 29, 1, 0, 0, 0),
 	millis(2026, 10, 25, 0, 59, 59, 0), // EU fall back
 	millis(2026, 10, 25, 1, 30, 0, 0),

@@ -53,7 +53,7 @@ func isASCIILetter(c byte) bool {
 
 // compilePattern parses an LDML pattern into parts.
 // Quoted text ('...') is literal; two adjacent quotes
-// ('') produce one literal quote. Unquoted ASCII letters
+// (”) produce one literal quote. Unquoted ASCII letters
 // must be supported field symbols; runs of one letter
 // form a single field whose count selects the width.
 func compilePattern(pattern string) ([]part, error) {

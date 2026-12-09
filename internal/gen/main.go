@@ -372,19 +372,19 @@ type localeData struct {
 	// 9=evening2, 10=night1, 11=night2.
 	DayPeriodNames [3][12]string
 	DayPeriodRules []dayPeriodRule
-	DateFormats  [4]string    // full, long, medium, short
-	TimeFormats  [4]string
-	DateTimeFmt  [4]string
-	AtTimeFmt    [4]string
-	HourFormat   string
-	GmtFormat    string
-	GmtZero      string
-	Digits       string
-	MinusSign    string
-	FirstDay     int // 0 = Sunday
-	MinDays      int
-	Metazones    map[string]metazoneNames
-	Zones        map[string]zoneNames
+	DateFormats    [4]string // full, long, medium, short
+	TimeFormats    [4]string
+	DateTimeFmt    [4]string
+	AtTimeFmt      [4]string
+	HourFormat     string
+	GmtFormat      string
+	GmtZero        string
+	Digits         string
+	MinusSign      string
+	FirstDay       int // 0 = Sunday
+	MinDays        int
+	Metazones      map[string]metazoneNames
+	Zones          map[string]zoneNames
 }
 
 var dayPeriodKeys = []string{

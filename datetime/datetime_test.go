@@ -151,8 +151,8 @@ func TestPatternErrors(t *testing.T) {
 	bad := []string{
 		"yyyy 'unterminated",
 		"'",
-		"QQQ",     // quarter: unsupported
-		"w",       // week of year: unsupported
+		"QQQ", // quarter: unsupported
+		"w",   // week of year: unsupported
 		"yyyy-MM-dd'T'HH:mm:ss.SSSXXX'extra",
 	}
 	for _, p := range bad {
