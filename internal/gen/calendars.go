@@ -43,7 +43,7 @@ func (n *xmlNode) child(name, typ string) *xmlNode {
 		return nil
 	}
 	for _, c := range n.children {
-		if c.name != name {
+		if c.name != name || c.attr("alt") != "" {
 			continue
 		}
 		if typ == "" {
@@ -277,7 +277,7 @@ func extractMonths(cal *xmlNode, context string) (names, leap [3][]string) {
 		byKey := map[int]string{}
 		leapByKey := map[int]string{}
 		for _, m := range width.children {
-			if m.name != "month" {
+			if m.name != "month" || m.attr("alt") != "" {
 				continue
 			}
 			k, err := strconv.Atoi(m.attr("type"))
@@ -350,7 +350,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 			return
 		}
 		for _, e := range node.children {
-			if e.name != "era" {
+			if e.name != "era" || e.attr("alt") != "" {
 				continue
 			}
 			if k, err := strconv.Atoi(e.attr("type")); err == nil {
@@ -393,7 +393,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 		byKey := map[int]string{}
 		maxKey := 0
 		for _, cn := range width.children {
-			if cn.name != "cyclicName" {
+			if cn.name != "cyclicName" || cn.attr("alt") != "" {
 				continue
 			}
 			if k, err := strconv.Atoi(cn.attr("type")); err == nil {

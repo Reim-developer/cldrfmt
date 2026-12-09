@@ -41,18 +41,15 @@ func (f *Formatter) AppendFormat(dst []byte, t time.Time) []byte {
 type formatContext struct {
 	f   *Formatter
 	d   *cldrdata.Locale
+	cd  *cldrdata.CalendarData
 	t   time.Time
 	buf []byte
 
-	year      int
-	month     time.Month
-	day       int
-	hour      int
-	min       int
-	sec       int
-	era       int
-	yearOfEra int
-	weekday   int // Sunday = 0
+	cal     calFields
+	hour    int
+	min     int
+	sec     int
+	weekday int // Sunday = 0
 }
 
 func (c *formatContext) write(s string) {
@@ -61,6 +58,39 @@ func (c *formatContext) write(s string) {
 
 func (c *formatContext) writeNumber(v, count int, year bool) {
 	c.buf = c.f.appendNumber(c.buf, v, count, year)
+}
+
+// writeYearNumber renders a year field value: negative
+// values carry the locale minus sign, and a two-digit
+// count renders the value modulo 100.
+func (c *formatContext) writeYearNumber(v, count int) {
+	if count == 2 {
+		v %= 100
+		if v < 0 {
+			c.write(c.f.minusSign())
+			c.writeNumber(-v, 2, false)
+			return
+		}
+		c.writeNumber(v, 2, false)
+		return
+	}
+	if v < 0 {
+		c.write(c.f.minusSign())
+		c.writeNumber(-v, count, false)
+		return
+	}
+	c.writeNumber(v, count, false)
+}
+
+// writeExtendedYear renders an extended or related
+// year: no two-digit truncation, negatives signed.
+func (c *formatContext) writeExtendedYear(v, count int) {
+	if v < 0 {
+		c.write(c.f.minusSign())
+		c.writeNumber(-v, count, false)
+		return
+	}
+	c.writeNumber(v, count, false)
 }
 
 // fieldHandler renders one LDML field of the given count
@@ -81,64 +111,126 @@ func numericHandler(nf numericField) fieldHandler {
 }
 
 func handleEra(c *formatContext, count int) {
+	cd := c.cd
+	if len(cd.ErasAbbr) == 0 && len(cd.ErasNames) == 0 && len(cd.ErasNarrow) == 0 {
+		// Calendars without era names (Chinese) render
+		// the era as a decimal number.
+		c.writeNumber(c.cal.era, 1, false)
+		return
+	}
+	var names map[int]string
 	switch {
 	case count >= 5:
-		c.write(c.d.ErasNarrow[c.era])
+		names = cd.ErasNarrow
 	case count == 4:
-		c.write(c.d.ErasNames[c.era])
+		names = cd.ErasNames
 	default:
-		c.write(c.d.ErasAbbr[c.era])
+		names = cd.ErasAbbr
 	}
+	c.write(names[c.cal.era])
 }
 
 func handleWeekYear(c *formatContext, count int) {
-	// The week year is rendered as an extended year:
-	// week year 0 renders as 0, unlike the year-of-era
-	// field y.
-	wy := weekYear(c.year, c.month, c.day, c.d.FirstDay, c.d.MinDays)
-	if wy < 0 {
-		c.write(c.f.minusSign())
-		c.writeNumber(-wy, count, true)
-		return
-	}
-	c.writeNumber(wy, count, true)
+	// The week year is the extended year of the week
+	// the date belongs to; a two-digit count truncates
+	// it, as for the year field.
+	wy := c.cal.weekYearExt(c.f.cal, c.f.firstDay, c.f.minDays)
+	c.writeYearNumber(wy, count)
 }
 
 func monthHandler(standalone bool) fieldHandler {
 	return func(c *formatContext, count int) {
+		width := 1
 		switch {
 		case count >= 5:
-			c.write(monthName(c.d, standalone, 2, int(c.month)-1))
+			width = 2
 		case count == 4:
-			c.write(monthName(c.d, standalone, 0, int(c.month)-1))
+			width = 0
 		case count == 3:
-			c.write(monthName(c.d, standalone, 1, int(c.month)-1))
+			width = 1
 		default:
-			c.writeNumber(int(c.month), count, false)
+			c.writeMonthNumber(standalone, count)
+			return
 		}
+		c.write(c.monthName(standalone, width))
 	}
 }
 
+// writeMonthNumber renders a numeric month, applying
+// the leap-month pattern for Chinese leap months.
+func (c *formatContext) writeMonthNumber(standalone bool, count int) {
+	if c.cal.leapMonth {
+		pre, suf := splitLeapPattern(c.leapPattern(standalone, 1))
+		c.write(pre)
+		c.writeNumber(c.cal.month+1, count, false)
+		c.write(suf)
+		return
+	}
+	c.writeNumber(c.cal.month+1, count, false)
+}
+
+// monthName renders a textual month name, applying the
+// Hebrew leap-year variant and the Chinese leap-month
+// pattern where they apply.
+func (c *formatContext) monthName(standalone bool, width int) string {
+	cd := c.cd
+	names := cd.MonthsFormat
+	leapNames := cd.MonthsLeapFormat
+	if standalone {
+		names = cd.MonthsStand
+		leapNames = cd.MonthsLeapStand
+	}
+	name := ""
+	if width < len(names) && c.cal.monthKey < len(names[width]) {
+		name = names[width][c.cal.monthKey]
+	}
+	if c.cal.leapYear && c.cal.monthKey < len(leapNames[width]) && leapNames[width][c.cal.monthKey] != "" {
+		name = leapNames[width][c.cal.monthKey]
+	}
+	if c.cal.leapMonth {
+		pre, suf := splitLeapPattern(c.leapPattern(standalone, width))
+		name = pre + name + suf
+	}
+	return name
+}
+
+func (c *formatContext) leapPattern(standalone bool, width int) string {
+	ctx := 0
+	if standalone {
+		ctx = 1
+	}
+	return c.cd.MonthPatternLeap[ctx][width]
+}
+
+// splitLeapPattern splits a leap-month pattern at its
+// {0} placeholder.
+func splitLeapPattern(pattern string) (string, string) {
+	if i := strings.Index(pattern, "{0}"); i >= 0 {
+		return pattern[:i], pattern[i+3:]
+	}
+	return "", pattern
+}
+
 func handleDayName(c *formatContext, count int) {
-	c.write(dayName(c.d, false, dayWidth(count), c.weekday))
+	c.write(dayName(c.cd, false, dayWidth(count), c.weekday))
 }
 
 func handleLocalWeekday(c *formatContext, count int) {
 	if count <= 2 {
-		c.writeNumber(localWeekday(c.weekday, c.d.FirstDay), count, false)
+		c.writeNumber(localWeekday(c.weekday, c.f.firstDay), count, false)
 		return
 	}
-	c.write(dayName(c.d, false, dayWidth(count), c.weekday))
+	c.write(dayName(c.cd, false, dayWidth(count), c.weekday))
 }
 
 func handleStandaloneWeekday(c *formatContext, count int) {
 	if count <= 2 {
 		// The numeric standalone weekday is not
 		// zero-padded, unlike other numeric fields.
-		c.writeNumber(localWeekday(c.weekday, c.d.FirstDay), 1, false)
+		c.writeNumber(localWeekday(c.weekday, c.f.firstDay), 1, false)
 		return
 	}
-	c.write(dayName(c.d, true, dayWidth(count), c.weekday))
+	c.write(dayName(c.cd, true, dayWidth(count), c.weekday))
 }
 
 func handleAmPm(c *formatContext, count int) {
@@ -148,11 +240,11 @@ func handleAmPm(c *formatContext, count int) {
 	}
 	switch {
 	case count >= 5:
-		c.write(c.d.DayPeriods[2][pm])
+		c.write(c.cd.DayPeriods[2][pm])
 	case count == 4:
-		c.write(c.d.DayPeriods[0][pm])
+		c.write(c.cd.DayPeriods[0][pm])
 	default:
-		c.write(c.d.DayPeriods[1][pm])
+		c.write(c.cd.DayPeriods[1][pm])
 	}
 }
 
@@ -179,38 +271,46 @@ func isoHandler(utcZ bool) fieldHandler {
 }
 
 func handleExtendedYear(c *formatContext, count int) {
-	// Extended year u and related year r render the
-	// proleptic Gregorian year number. Unlike the year
-	// of era, a two-digit count does not truncate:
-	// uu renders year 999 as "999". Negative years
-	// carry the locale minus sign.
-	if c.year < 0 {
-		c.write(c.f.minusSign())
-		c.writeNumber(-c.year, count, false)
-		return
-	}
-	c.writeNumber(c.year, count, false)
+	c.writeExtendedYear(c.cal.extYear, count)
 }
 
-// handleCyclicYear renders the U field. Cyclic year
-// names belong to calendars with cyclic years (such as
-// the Chinese calendar); for the Gregorian calendar the
-// field renders the year of era numerically, with the
-// two-digit truncation of the y field.
+func handleRelatedYear(c *formatContext, count int) {
+	c.writeExtendedYear(c.cal.relatedYear, count)
+}
+
+// handleCyclicYear renders the U field: the cyclic year
+// name for calendars with cyclic years (Chinese), else
+// the YEAR field with year truncation.
 func handleCyclicYear(c *formatContext, count int) {
-	c.writeNumber(c.yearOfEra, count, true)
+	if names := c.cd.CyclicYears; len(names[0]) > 0 || len(names[1]) > 0 {
+		width := 1
+		switch {
+		case count >= 5:
+			width = 2
+		case count == 4:
+			width = 0
+		}
+		idx := c.cal.year - 1
+		for _, w := range []int{width, 0, 1, 2} {
+			if idx >= 0 && idx < len(names[w]) && names[w][idx] != "" {
+				c.write(names[w][idx])
+				return
+			}
+		}
+	}
+	c.writeYearNumber(c.cal.year, count)
 }
 
 func quarterHandler(standalone bool) fieldHandler {
 	return func(c *formatContext, count int) {
-		q := (int(c.month)-1)/3 + 1
-		if count <= 2 {
+		q := c.cal.month/3 + 1
+		if count <= 2 || q > 4 {
 			c.writeNumber(q, count, false)
 			return
 		}
-		names := c.d.QuartersFormat
+		names := c.cd.QuartersFormat
 		if standalone {
-			names = c.d.QuartersStand
+			names = c.cd.QuartersStand
 		}
 		width := 0 // wide
 		switch {
@@ -224,19 +324,19 @@ func quarterHandler(standalone bool) fieldHandler {
 }
 
 func handleWeekOfYear(c *formatContext, count int) {
-	c.writeNumber(weekOfYear(c.year, c.month, c.day, c.d.FirstDay, c.d.MinDays), count, false)
+	c.writeNumber(c.cal.weekOfYear(c.f.cal, c.f.firstDay, c.f.minDays), count, false)
 }
 
 func handleWeekOfMonth(c *formatContext, count int) {
-	c.writeNumber(weekOfMonth(c.year, c.month, c.day, c.d.FirstDay), count, false)
+	c.writeNumber(c.cal.weekOfMonth(c.f.firstDay), count, false)
 }
 
 func handleDayOfWeekInMonth(c *formatContext, count int) {
-	c.writeNumber((c.day-1)/7+1, count, false)
+	c.writeNumber((c.cal.day-1)/7+1, count, false)
 }
 
 func handleModifiedJulianDay(c *formatContext, count int) {
-	c.writeNumber(julianDayNumber(c.year, c.month, c.day), count, false)
+	c.writeNumber(int(c.cal.jdn), count, false)
 }
 
 func handleMillisInDay(c *formatContext, count int) {
@@ -264,33 +364,6 @@ func handleZoneGeneric(c *formatContext, count int) {
 
 func handleZoneID(c *formatContext, count int) {
 	c.write(c.f.zoneIDName(c.t, count))
-}
-
-// weekOfYear returns the week number within the week
-// year under the locale week rules.
-func weekOfYear(year int, month time.Month, day, firstDay, minDays int) int {
-	wy := weekYear(year, month, day, firstDay, minDays)
-	start := startOfWeekYear(wy, firstDay, minDays)
-	date := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-	return int(date.Sub(start).Hours()/(24*7)) + 1
-}
-
-// weekOfMonth returns the week number within the month
-// under the locale first-day rule.
-func weekOfMonth(year int, month time.Month, day, firstDay int) int {
-	first := time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
-	offset := (int(first.Weekday()) - firstDay + 7) % 7
-	return (day-1+offset)/7 + 1
-}
-
-// julianDayNumber returns the Julian day number for a
-// Gregorian date, as ICU renders the g field.
-func julianDayNumber(year int, month time.Month, day int) int {
-	// Fliegel-Van Flandern Julian day number.
-	a := (14 - int(month)) / 12
-	y := year + 4800 - a
-	m := int(month) + 12*a - 3
-	return day + (153*m+2)/5 + 365*y + y/4 - y/100 + y/400 - 32045
 }
 
 // canonicalZone resolves a zone name to its CLDR
@@ -638,18 +711,17 @@ func (f *Formatter) exemplarCity(t time.Time) string {
 // handlers, indexed by field byte.
 var fieldHandlers = [256]fieldHandler{
 	'G': handleEra,
-	'y': numericHandler(numericField{
-		value: func(c *formatContext) int { return c.yearOfEra },
-		year:  true,
-	}),
+	'y': func(c *formatContext, count int) {
+		c.writeYearNumber(c.cal.year, count)
+	},
 	'Y': handleWeekYear,
 	'M': monthHandler(false),
 	'L': monthHandler(true),
 	'd': numericHandler(numericField{
-		value: func(c *formatContext) int { return c.day },
+		value: func(c *formatContext) int { return c.cal.day },
 	}),
 	'D': numericHandler(numericField{
-		value: func(c *formatContext) int { return c.t.YearDay() },
+		value: func(c *formatContext) int { return c.cal.dayOfYear },
 	}),
 	'E': handleDayName,
 	'e': handleLocalWeekday,
@@ -685,7 +757,7 @@ var fieldHandlers = [256]fieldHandler{
 	'X': isoHandler(true),
 	'x': isoHandler(false),
 	'u': handleExtendedYear,
-	'r': handleExtendedYear,
+	'r': handleRelatedYear,
 	'U': handleCyclicYear,
 	'Q': quarterHandler(false),
 	'q': quarterHandler(true),
@@ -704,17 +776,12 @@ func (f *Formatter) appendFormat(dst []byte, t time.Time) []byte {
 	c := formatContext{
 		f:   f,
 		d:   f.loc.Data(),
+		cd:  f.cd,
 		t:   t,
 		buf: dst,
-		era: 1,
 	}
-	c.year, c.month, c.day = t.Date()
+	c.cal = f.cal.fieldsFromJDN(jdnOfTime(t))
 	c.hour, c.min, c.sec = t.Clock()
-	c.yearOfEra = c.year
-	if c.year <= 0 {
-		c.era = 0
-		c.yearOfEra = 1 - c.year
-	}
 	c.weekday = int(t.Weekday())
 
 	for _, p := range f.parts {
@@ -773,12 +840,13 @@ func (f *Formatter) dayPeriod(hour, count int) string {
 			period = 1
 		}
 	}
-	if name := d.DayPeriodNames[width][period]; name != "" {
+	cd := f.cd
+	if name := cd.DayPeriodNames[width][period]; name != "" {
 		return name
 	}
 	// Fall back through widths, then to the am/pm name.
 	for _, w := range []int{1, 0, 2} {
-		if name := d.DayPeriodNames[w][period]; name != "" {
+		if name := cd.DayPeriodNames[w][period]; name != "" {
 			return name
 		}
 	}
@@ -786,15 +854,10 @@ func (f *Formatter) dayPeriod(hour, count int) string {
 	if hour >= 12 {
 		pm = 1
 	}
-	return d.DayPeriods[1][pm]
+	return cd.DayPeriods[1][pm]
 }
 
-func monthName(d *cldrdata.Locale, standalone bool, width, month int) string {
-	if standalone {
-		return d.MonthsStand[width][month]
-	}
-	return d.MonthsFormat[width][month]
-}
+
 
 // dayWidth maps a field count to a day-name width index:
 // 0=wide, 1=abbreviated, 2=short, 3=narrow.
@@ -811,11 +874,11 @@ func dayWidth(count int) int {
 	}
 }
 
-func dayName(d *cldrdata.Locale, standalone bool, width, weekday int) string {
+func dayName(cd *cldrdata.CalendarData, standalone bool, width, weekday int) string {
 	if standalone {
-		return d.DaysStand[width][weekday]
+		return cd.DaysStand[width][weekday]
 	}
-	return d.DaysFormat[width][weekday]
+	return cd.DaysFormat[width][weekday]
 }
 
 // localWeekday returns the 1-based weekday number within
@@ -889,30 +952,6 @@ func (f *Formatter) digits(s string) string {
 		}
 	}
 	return b.String()
-}
-
-// weekYear returns the week-based year of a date under
-// the locale's week rules (firstDay 0=Sunday, minDays
-// the minimum days of the first week in the new year).
-func weekYear(year int, month time.Month, day, firstDay, minDays int) int {
-	date := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-	if date.Before(startOfWeekYear(year, firstDay, minDays)) {
-		return year - 1
-	}
-	if !date.Before(startOfWeekYear(year+1, firstDay, minDays)) {
-		return year + 1
-	}
-	return year
-}
-
-func startOfWeekYear(year, firstDay, minDays int) time.Time {
-	jan1 := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
-	wd := (int(jan1.Weekday()) - firstDay + 7) % 7
-	start := jan1.AddDate(0, 0, -wd)
-	if 7-wd < minDays {
-		start = start.AddDate(0, 0, 7)
-	}
-	return start
 }
 
 // minusSign returns the locale's number minus sign.
@@ -1229,29 +1268,31 @@ func isoOffset(t time.Time, count int, utcZ bool) string {
 	}
 }
 
-// standard formatters, precompiled for every supported
-// locale and style.
-var standardFormatters = func() map[string][3][4]*Formatter {
-	m := map[string][3][4]*Formatter{}
-	for _, tag := range locale.Supported() {
-		loc := locale.MustParse(tag)
-		d := loc.Data()
-		var kinds [3][4]*Formatter
-		for s := 0; s < 4; s++ {
-			var err error
-			kinds[0][s], err = Compile(loc, d.DateFormats[s])
-			if err != nil {
-				panic(fmt.Sprintf("datetime: CLDR date pattern for %s: %v", tag, err))
-			}
-			kinds[1][s], err = Compile(loc, d.TimeFormats[s])
-			if err != nil {
-				panic(fmt.Sprintf("datetime: CLDR time pattern for %s: %v", tag, err))
-			}
-		}
-		m[tag] = kinds
+// standard formatters are compiled lazily per locale
+// and calendar and cached.
+var standardFormatters sync.Map // string -> [3][4]*Formatter
+
+func standardFor(loc locale.Locale) [3][4]*Formatter {
+	key := loc.Tag() + "|" + loc.Calendar()
+	if v, ok := standardFormatters.Load(key); ok {
+		return v.([3][4]*Formatter)
 	}
-	return m
-}()
+	cd := loc.CalendarData()
+	var kinds [3][4]*Formatter
+	for s := 0; s < 4; s++ {
+		var err error
+		kinds[0][s], err = Compile(loc, cd.DateFormats[s])
+		if err != nil {
+			panic(fmt.Sprintf("datetime: CLDR date pattern for %s: %v", loc.Tag(), err))
+		}
+		kinds[1][s], err = Compile(loc, cd.TimeFormats[s])
+		if err != nil {
+			panic(fmt.Sprintf("datetime: CLDR time pattern for %s: %v", loc.Tag(), err))
+		}
+	}
+	actual, _ := standardFormatters.LoadOrStore(key, kinds)
+	return actual.([3][4]*Formatter)
+}
 
 // FormatDate formats t with the locale's CLDR standard
 // date format for the style.
@@ -1290,7 +1331,7 @@ func FormatDateTime(loc locale.Locale, dateStyle, timeStyle Style, t time.Time) 
 	if err != nil {
 		return "", err
 	}
-	combining := unquoteCombining(loc.Data().AtTimeFmt[dateStyle])
+	combining := unquoteCombining(loc.CalendarData().AtTimeFmt[dateStyle])
 	out := strings.Replace(combining, "{1}", date, 1)
 	out = strings.Replace(out, "{0}", tim, 1)
 	return out, nil
@@ -1323,5 +1364,5 @@ func standard(loc locale.Locale, kind int, style Style) (*Formatter, error) {
 	if !style.valid() {
 		return nil, fmt.Errorf("datetime: invalid style %d", int(style))
 	}
-	return standardFormatters[loc.Tag()][kind][style], nil
+	return standardFor(loc)[kind][style], nil
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Reim-developer/cldrfmt/internal/cldrdata"
 	"github.com/Reim-developer/cldrfmt/locale"
 )
 
@@ -118,19 +119,24 @@ func compilePattern(pattern string) ([]part, error) {
 // Formatter formats times for one locale with one compiled
 // LDML pattern. A Formatter is safe for concurrent use.
 type Formatter struct {
-	loc     locale.Locale
-	pattern string
-	parts   []part
+	loc      locale.Locale
+	pattern  string
+	parts    []part
+	cal      *calEngine
+	cd       *cldrdata.CalendarData
+	firstDay int
+	minDays  int
 }
 
 // Compile compiles an LDML date pattern (UTS #35, Part 4)
 // for the locale. Supported field symbols are G, y, Y, u,
 // r, U, M, L, Q, q, w, W, d, D, F, g, E, e, c, a, b, B,
 // h, H, K, k, m, s, S, A, z, Z, O, v, V, X, and x; quoted
-// text is literal. The cyclic year field U renders the
-// year of era numerically: cyclic year names belong to
-// calendars with cyclic years, and this package formats
-// the Gregorian calendar. Malformed patterns and
+// text is literal. Fields render in the locale's
+// selected calendar (see locale.Locale.Calendar). The
+// cyclic year field U renders cyclic year names for
+// calendars that have them (Chinese) and the year field
+// numerically otherwise. Malformed patterns and
 // unsupported fields return a *PatternError.
 func Compile(loc locale.Locale, pattern string) (*Formatter, error) {
 	if !loc.Valid() {
@@ -140,7 +146,11 @@ func Compile(loc locale.Locale, pattern string) (*Formatter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Formatter{loc: loc, pattern: pattern, parts: parts}, nil
+	return &Formatter{
+		loc: loc, pattern: pattern, parts: parts,
+		cal: engineFor(loc.Calendar()), cd: loc.CalendarData(),
+		firstDay: loc.FirstDay(), minDays: loc.MinDays(),
+	}, nil
 }
 
 // Pattern returns the pattern the Formatter was compiled
