@@ -83,6 +83,13 @@ type operands struct {
 	// float64 path: relations on n then match nothing,
 	// as in ICU.
 	nSpecial nSpecialKind
+
+	// nLongSat marks a float64 n whose Java (long)
+	// conversion does not round-trip: ICU's
+	// integersOnly constraint check (value minus
+	// (long)value) then fails for integer range
+	// relations on n, as for 1e19.
+	nLongSat bool
 }
 
 // finishFits derives the int64 fast-path fields from the
@@ -148,8 +155,9 @@ func SelectFloat(loc locale.Locale, typ Type, f float64) (Category, error) {
 	if err != nil {
 		return Other, err
 	}
-	if math.IsNaN(f) {
-		// ICU PluralRules.select returns other for NaN.
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		// ICU PluralRules.select returns other for NaN
+		// and for infinities.
 		return Other, nil
 	}
 	return rules.selectCategory(floatOperands(f)), nil
@@ -181,6 +189,18 @@ func floatOperands(f float64) operands {
 	}
 	src := math.Abs(f)
 	ops.n = new(big.Rat).SetFloat64(src)
+	// ICU RangeConstraint checks integer range
+	// relations with value - (long)value == 0 in
+	// double arithmetic; the (long) conversion
+	// saturates above 2^63, so large integer doubles
+	// such as 1e19 fail the check.
+	var longVal int64
+	if src >= 9223372036854775808.0 {
+		longVal = math.MaxInt64
+	} else {
+		longVal = int64(src)
+	}
+	ops.nLongSat = src != float64(longVal)
 	v := icuDecimals(src)
 	ops.v = v
 	fdigits := icuFractionalDigits(src, v)

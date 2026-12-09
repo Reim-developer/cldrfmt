@@ -266,7 +266,11 @@ func main() {
 		g := groups[s]
 		fmt.Fprintf(&report, "\n== %s %s go=%s icu=%s: %d divergences\n", s.locale, s.typ, s.goCat, s.icuCat, len(g))
 		for _, d := range g[:min(5, len(g))] {
-			fmt.Fprintf(&report, "  %c %s\n", d.c.kind, d.c.value)
+			mark := ""
+			if !d.artifact {
+				mark = " !non-artifact"
+			}
+			fmt.Fprintf(&report, "  %c %s%s\n", d.c.kind, d.c.value, mark)
 		}
 	}
 	if *out != "" {

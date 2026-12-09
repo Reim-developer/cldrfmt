@@ -119,6 +119,13 @@ func (r *relation) eval(ops operands) bool {
 		// false); negated operators therefore hold.
 		return r.op == opNotIn || r.op == opNotWithin
 	}
+	if r.operand == 'n' && ops.nLongSat && r.intOK && (r.op == opIn || r.op == opNotIn) {
+		// ICU's integersOnly check fails when the
+		// (long) conversion of n does not round-trip
+		// (1e19 saturates), so integer range relations
+		// on n do not hold; negated relations do.
+		return r.op == opNotIn
+	}
 	if r.intOK {
 		if val, ok := operandInt64[r.operand](ops); ok {
 			if r.hasMod {
