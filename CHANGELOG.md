@@ -3,7 +3,7 @@
 All user-visible changes to cldrfmt are recorded here,
 newest first.
 
-## Unreleased
+## 0.3.0 — 2026-12-09
 
 - Non-Gregorian calendars: Buddhist, Japanese, ROC,
   Persian, Islamic (civil, tabular, Saudi Arabia
