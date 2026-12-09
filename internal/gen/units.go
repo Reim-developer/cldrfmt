@@ -14,25 +14,42 @@ import (
 // The CLDR JSON packages in the release do not carry
 // unit, list pattern, or duration pattern data, so
 // these tables are generated from the XML release.
-// Inheritance is resolved per element: the most
-// specific locale in the chain defining an element
-// wins; within a locale, narrower widths fall back to
-// wider widths (narrow to short to long) before the
-// parent locale is consulted, matching CLDR width
-// inheritance for units.
+// Inheritance is resolved per element following ICU
+// data loading: for units, the requested width along
+// the locale chain (excluding root, whose long and
+// narrow tables alias short), then short along the
+// full chain; for list patterns, per-type candidate
+// orders documented at listPart.
 
 var unitWidths = []string{"long", "short", "narrow"}
 
-// widthFallback lists the widths consulted for a
-// requested width, most specific first.
-func widthFallback(width string) []string {
-	switch width {
-	case "narrow":
-		return []string{"narrow", "short", "long"}
-	case "short":
-		return []string{"short", "long"}
+// unitCandidate is one (locale, width) pair tried
+// during unit data resolution.
+type unitCandidate struct {
+	loc, width string
+}
+
+// unitCandidates lists the resolution candidates for
+// a requested width along the locale chain, in order.
+// The order matches ICU MeasureFormat data loading:
+// the requested width is tried along the chain
+// excluding root (root defines only short data, with
+// long and narrow as aliases of it), then short is
+// tried along the full chain. Short therefore never
+// falls back to long or narrow, and a parent locale's
+// long pattern beats a child locale's short pattern.
+func (g *generator) unitCandidates(tag, width string) []unitCandidate {
+	chain := g.chain(tag)
+	var out []unitCandidate
+	if width != "short" {
+		for _, loc := range chain[:len(chain)-1] {
+			out = append(out, unitCandidate{loc, width})
+		}
 	}
-	return []string{"long"}
+	for _, loc := range chain {
+		out = append(out, unitCandidate{loc, "short"})
+	}
+	return out
 }
 
 type xmlAlias struct {
@@ -46,10 +63,11 @@ type xmlDisplayName struct {
 }
 
 type xmlUnitPattern struct {
-	Count string `xml:"count,attr"`
-	Case  string `xml:"case,attr"`
-	Alt   string `xml:"alt,attr"`
-	Text  string `xml:",chardata"`
+	Count  string `xml:"count,attr"`
+	Case   string `xml:"case,attr"`
+	Alt    string `xml:"alt,attr"`
+	Gender string `xml:"gender,attr"`
+	Text   string `xml:",chardata"`
 }
 
 type xmlPerPattern struct {
@@ -60,21 +78,23 @@ type xmlPerPattern struct {
 type xmlUnit struct {
 	Type        string           `xml:"type,attr"`
 	Alias       *xmlAlias        `xml:"alias"`
+	Gender      []string         `xml:"gender"`
 	DisplayName []xmlDisplayName `xml:"displayName"`
 	Patterns    []xmlUnitPattern `xml:"unitPattern"`
 	PerPattern  []xmlPerPattern  `xml:"perUnitPattern"`
 }
 
 type xmlCompoundPattern struct {
-	Count string `xml:"count,attr"`
-	Text  string `xml:",chardata"`
+	Count  string `xml:"count,attr"`
+	Gender string `xml:"gender,attr"`
+	Text   string `xml:",chardata"`
 }
 
 type xmlCompound struct {
-	Type     string               `xml:"type,attr"`
-	Patterns []xmlCompoundPattern `xml:"compoundUnitPattern"`
+	Type      string               `xml:"type,attr"`
+	Patterns  []xmlCompoundPattern `xml:"compoundUnitPattern"`
 	Patterns1 []xmlCompoundPattern `xml:"compoundUnitPattern1"`
-	Prefixes []xmlCompoundPattern `xml:"unitPrefixPattern"`
+	Prefixes  []xmlCompoundPattern `xml:"unitPrefixPattern"`
 }
 
 type xmlUnitLength struct {
@@ -196,77 +216,82 @@ func aliasUnit(path string) string { return aliasWidth(path) }
 
 // resolveUnitElement resolves one unit element along
 // the locale chain. get extracts the element from a
-// unit; the second result reports presence.
+// unit; the second result reports presence. A unit
+// alias restarts resolution for the target unit from
+// the head of the chain, matching ICU resource alias
+// semantics.
 func (g *generator) resolveUnitElement(tag, width, unitID string, get func(*xmlUnit) (string, bool)) (string, bool) {
-	for _, loc := range g.chain(tag) {
-		f := g.xmlFile(loc)
-		for _, w := range widthFallback(width) {
-			u := unitID
-			ww := w
-			for depth := 0; depth < 8; depth++ {
-				ul := f.lengths[ww]
-				if ul == nil {
-					break
-				}
-				if ul.Alias != nil {
-					nw := aliasWidth(ul.Alias.Path)
-					if nw == "" || nw == ww {
-						break
-					}
-					ww = nw
-					continue
-				}
-				unit := f.units[ww][u]
-				if unit == nil {
-					break
-				}
-				if unit.Alias != nil {
-					nu := aliasUnit(unit.Alias.Path)
-					if nu == "" || nu == u {
-						break
-					}
-					u = nu
-					continue
-				}
-				if v, ok := get(unit); ok {
-					return v, true
-				}
+	return g.resolveUnitElementDepth(tag, width, unitID, get, 0)
+}
+
+func (g *generator) resolveUnitElementDepth(tag, width, unitID string, get func(*xmlUnit) (string, bool), depth int) (string, bool) {
+	if depth > 8 {
+		return "", false
+	}
+	for _, cand := range g.unitCandidates(tag, width) {
+		f := g.xmlFile(cand.loc)
+		ww := cand.width
+		for hop := 0; hop < 4; hop++ {
+			ul := f.lengths[ww]
+			if ul == nil {
 				break
 			}
+			if ul.Alias != nil {
+				nw := aliasWidth(ul.Alias.Path)
+				if nw == "" || nw == ww {
+					break
+				}
+				ww = nw
+				continue
+			}
+			unit := f.units[ww][unitID]
+			if unit == nil {
+				break
+			}
+			if unit.Alias != nil {
+				nu := aliasUnit(unit.Alias.Path)
+				if nu == "" || nu == unitID {
+					break
+				}
+				return g.resolveUnitElementDepth(tag, width, nu, get, depth+1)
+			}
+			if v, ok := get(unit); ok {
+				return v, true
+			}
+			break
 		}
 	}
 	return "", false
 }
 
 // resolveCompoundElement resolves one compound-unit
-// pattern element along the locale chain.
+// pattern element along the locale chain, with the
+// same candidate order as unit elements.
 func (g *generator) resolveCompoundElement(tag, width, ctype string, get func(*xmlCompound) (string, bool)) (string, bool) {
-	for _, loc := range g.chain(tag) {
-		f := g.xmlFile(loc)
-		for _, w := range widthFallback(width) {
-			ww := w
-			for depth := 0; depth < 8; depth++ {
-				ul := f.lengths[ww]
-				if ul == nil {
-					break
-				}
-				if ul.Alias != nil {
-					nw := aliasWidth(ul.Alias.Path)
-					if nw == "" || nw == ww {
-						break
-					}
-					ww = nw
-					continue
-				}
-				c := f.compounds[ww][ctype]
-				if c == nil {
-					break
-				}
-				if v, ok := get(c); ok {
-					return v, true
-				}
+	for _, cand := range g.unitCandidates(tag, width) {
+		f := g.xmlFile(cand.loc)
+		ww := cand.width
+		for hop := 0; hop < 4; hop++ {
+			ul := f.lengths[ww]
+			if ul == nil {
 				break
 			}
+			if ul.Alias != nil {
+				nw := aliasWidth(ul.Alias.Path)
+				if nw == "" || nw == ww {
+					break
+				}
+				ww = nw
+				continue
+			}
+			c := f.compounds[ww][ctype]
+			if c == nil {
+				break
+			}
+			if v, ok := get(c); ok {
+				return v, true
+			}
+			break
 		}
 	}
 	return "", false
@@ -284,12 +309,21 @@ func unitDisplayName(u *xmlUnit) (string, bool) {
 func unitPatternFor(count string) func(*xmlUnit) (string, bool) {
 	return func(u *xmlUnit) (string, bool) {
 		for _, p := range u.Patterns {
-			if p.Count == count && p.Case == "" && p.Alt == "" {
+			if p.Count == count && p.Case == "" && p.Alt == "" && p.Gender == "" {
 				return p.Text, true
 			}
 		}
 		return "", false
 	}
+}
+
+func unitGender(u *xmlUnit) (string, bool) {
+	for _, g := range u.Gender {
+		if g != "" {
+			return g, true
+		}
+	}
+	return "", false
 }
 
 func unitPerPattern(u *xmlUnit) (string, bool) {
@@ -329,6 +363,7 @@ type resolvedUnit struct {
 	displayName string
 	patterns    map[string]string
 	perPattern  string
+	gender      string
 }
 
 type resolvedCompound struct {
@@ -350,13 +385,31 @@ func (g *generator) resolveUnit(tag, width, unitID string) resolvedUnit {
 		}
 	}
 	ru.perPattern, _ = g.resolveUnitElement(tag, width, unitID, unitPerPattern)
+	// Gender is a property of the unit in the locale,
+	// carried by the long-width data; resolve it there
+	// regardless of the requested width.
+	ru.gender, _ = g.resolveUnitElement(tag, "long", unitID, unitGender)
 	return ru
 }
 
-func compoundPattern1(count string) func(*xmlCompound) (string, bool) {
+// compoundGenders lists the grammatical genders for
+// which gender-variant compound patterns are
+// resolved.
+var compoundGenders = []string{"masculine", "feminine", "neuter", "common", "animate", "inanimate"}
+
+// genderKey keys a gender-variant pattern in a
+// pattern map.
+func genderKey(cat, gender string) string {
+	if gender == "" {
+		return cat
+	}
+	return cat + "\x00" + gender
+}
+
+func compoundPattern1(count, gender string) func(*xmlCompound) (string, bool) {
 	return func(c *xmlCompound) (string, bool) {
 		for _, p := range c.Patterns1 {
-			if p.Count == count {
+			if p.Count == count && p.Gender == gender {
 				return p.Text, true
 			}
 		}
@@ -382,28 +435,29 @@ func (g *generator) resolveCompound(tag, width string) resolvedCompound {
 	rc.per, _ = g.resolveCompoundElement(tag, width, "per", compoundPatternPlain)
 	rc.times, _ = g.resolveCompoundElement(tag, width, "times", compoundPatternPlain)
 	for _, cat := range append([]string{""}, pluralCategories...) {
-		if p, ok := g.resolveCompoundElement(tag, width, "power2", compoundPattern1(cat)); ok {
-			rc.power2[cat] = p
-		}
-		if p, ok := g.resolveCompoundElement(tag, width, "power3", compoundPattern1(cat)); ok {
-			rc.power3[cat] = p
+		for _, gender := range append([]string{""}, compoundGenders...) {
+			key := genderKey(cat, gender)
+			if p, ok := g.resolveCompoundElement(tag, width, "power2", compoundPattern1(cat, gender)); ok {
+				rc.power2[key] = p
+			}
+			if p, ok := g.resolveCompoundElement(tag, width, "power3", compoundPattern1(cat, gender)); ok {
+				rc.power3[key] = p
+			}
 		}
 	}
 	rc.power2Alt, _ = g.resolveCompoundElement(tag, width, "power2", compoundPatternPlain)
 	rc.power3Alt, _ = g.resolveCompoundElement(tag, width, "power3", compoundPatternPlain)
-	for _, loc := range g.chain(tag) {
-		f := g.xmlFile(loc)
-		for _, w := range widthFallback(width) {
-			for ctype, c := range f.compounds[w] {
-				if !strings.HasPrefix(ctype, "10p") && !strings.HasPrefix(ctype, "1024p") {
-					continue
-				}
-				if _, seen := rc.prefixes[ctype]; seen {
-					continue
-				}
-				for _, p := range c.Prefixes {
-					rc.prefixes[ctype] = p.Text
-				}
+	for _, cand := range g.unitCandidates(tag, width) {
+		f := g.xmlFile(cand.loc)
+		for ctype, c := range f.compounds[cand.width] {
+			if !strings.HasPrefix(ctype, "10p") && !strings.HasPrefix(ctype, "1024p") {
+				continue
+			}
+			if _, seen := rc.prefixes[ctype]; seen {
+				continue
+			}
+			for _, p := range c.Prefixes {
+				rc.prefixes[ctype] = p.Text
 			}
 		}
 	}
@@ -417,6 +471,72 @@ func (g *generator) resolveDurationPattern(tag, typ string) string {
 		}
 	}
 	return ""
+}
+
+// derivations holds the CLDR grammatical derivation
+// rules for compound units of one language: for each
+// structure (times, per, power, prefix), the plural
+// derivation of each component ("one" or "compound")
+// and the component index the compound gender derives
+// from ("0" or "1").
+type derivations struct {
+	TimesPlural0, TimesPlural1   string
+	PerPlural0, PerPlural1       string
+	PowerPlural0, PowerPlural1   string
+	PrefixPlural0, PrefixPlural1 string
+	TimesGender, PerGender       string
+	PowerGender, PrefixGender    string
+}
+
+// loadDerivations reads the compound derivation rules
+// from the CLDR grammaticalFeatures supplemental
+// data, keyed by language with "und" as the default.
+func (g *generator) loadDerivations() (map[string]derivations, error) {
+	doc, err := g.readJSON("cldr-core/supplemental/grammaticalFeatures.json")
+	if err != nil {
+		return nil, err
+	}
+	sup, _ := doc["supplemental"].(map[string]any)
+	data, _ := sup["grammaticalData"].(map[string]any)
+	out := map[string]derivations{}
+	for lang, raw := range data {
+		entry, _ := raw.(map[string]any)
+		if entry == nil {
+			continue
+		}
+		plural := func(structure string, idx int) string {
+			v, _ := entry["deriveComponent-feature-plural-structure-"+structure].(map[string]any)
+			s, _ := v[fmt.Sprintf("_value%d", idx)].(string)
+			return s
+		}
+		gender := func(structure string) string {
+			s, _ := entry["deriveCompound-feature-gender-structure-"+structure].(string)
+			return s
+		}
+		d := derivations{
+			TimesPlural0: plural("times", 0), TimesPlural1: plural("times", 1),
+			PerPlural0: plural("per", 0), PerPlural1: plural("per", 1),
+			PowerPlural0: plural("power", 0), PowerPlural1: plural("power", 1),
+			PrefixPlural0: plural("prefix", 0), PrefixPlural1: plural("prefix", 1),
+			TimesGender: gender("times"), PerGender: gender("per"),
+			PowerGender: gender("power"), PrefixGender: gender("prefix"),
+		}
+		if d.TimesPlural0 != "" {
+			out[lang] = d
+		}
+	}
+	return out, nil
+}
+
+func (g *generator) derivationsFor(tag string, all map[string]derivations) derivations {
+	lang := tag
+	if i := strings.Index(tag, "-"); i > 0 {
+		lang = tag[:i]
+	}
+	if d, ok := all[lang]; ok {
+		return d
+	}
+	return all["und"]
 }
 
 func (g *generator) writeUnits(path string, locales []*localeData) error {
@@ -439,21 +559,26 @@ func (g *generator) writeUnits(path string, locales []*localeData) error {
 // one unit at one width. Patterns maps plural
 // categories to unit patterns ("{0} meters");
 // PerPattern is the per-unit pattern ("{0} per
-// meter"), empty when CLDR carries none.
+// meter"), empty when CLDR carries none. Gender is
+// the unit's grammatical gender in the locale, empty
+// when CLDR carries none.
 type UnitPatterns struct {
 	DisplayName string
 	Patterns    map[string]string
 	PerPattern  string
+	Gender      string
 }
 
 // CompoundPatterns holds the CLDR compound-unit
 // patterns for one width: the per pattern, the
 // power2/power3 patterns by plural category (the
-// "" key is the count-less pattern), the plain
-// power patterns used in denominator position where
-// CLDR carries them, the times pattern, and the
-// SI/binary prefix patterns by compound type
-// ("10p3" is kilo, "1024p1" is kibi).
+// "" key is the count-less pattern; a key of the
+// form category+"\x00"+gender is the gender variant
+// of that category), the plain power patterns used
+// in denominator position where CLDR carries them,
+// the times pattern, and the SI/binary prefix
+// patterns by compound type ("10p3" is kilo,
+// "1024p1" is kibi).
 type CompoundPatterns struct {
 	Per       string
 	Power2    map[string]string
@@ -464,6 +589,21 @@ type CompoundPatterns struct {
 	Prefixes  map[string]string
 }
 
+// Derivations holds the CLDR grammatical derivation
+// rules for compound units: for each structure, the
+// plural derivation of each component ("one" selects
+// the one category, "compound" selects the
+// compound's category) and the component index the
+// compound gender derives from ("0" or "1").
+type Derivations struct {
+	TimesPlural0, TimesPlural1   string
+	PerPlural0, PerPlural1       string
+	PowerPlural0, PowerPlural1   string
+	PrefixPlural0, PrefixPlural1 string
+	TimesGender, PerGender       string
+	PowerGender, PrefixGender    string
+}
+
 // UnitData holds the resolved unit data for one
 // locale. Width indexes are 0=long, 1=short,
 // 2=narrow. DurationPatterns holds the CLDR
@@ -472,6 +612,7 @@ type UnitData struct {
 	Widths           [3]map[string]UnitPatterns
 	Compound         [3]CompoundPatterns
 	DurationPatterns map[string]string
+	Derivations      Derivations
 }
 
 // UnitCatalog lists the CLDR unit identifiers in the
@@ -506,11 +647,19 @@ var Units = map[string]*UnitData{}
 		}
 		var cells []string
 		for _, cat := range append([]string{""}, pluralCategories...) {
-			if s, ok := m[cat]; ok {
-				cells = append(cells, fmt.Sprintf("%s: %s", q(cat), q(s)))
+			for _, gender := range append([]string{""}, compoundGenders...) {
+				key := genderKey(cat, gender)
+				if s, ok := m[key]; ok {
+					cells = append(cells, fmt.Sprintf("%s: %s", q(key), q(s)))
+				}
 			}
 		}
 		return "map[string]string{" + strings.Join(cells, ", ") + "}"
+	}
+
+	allDerivations, err := g.loadDerivations()
+	if err != nil {
+		return err
 	}
 
 	// The per-locale tables are split across files:
@@ -530,8 +679,8 @@ var Units = map[string]*UnitData{}
 				gb.WriteString("\t\t\t{\n")
 				for _, id := range catalog {
 					ru := g.resolveUnit(ld.Tag, width, id)
-					fmt.Fprintf(&gb, "\t\t\t\t%s: {DisplayName: %s, Patterns: %s, PerPattern: %s},\n",
-						q(id), q(ru.displayName), patternMap(ru.patterns), q(ru.perPattern))
+					fmt.Fprintf(&gb, "\t\t\t\t%s: {DisplayName: %s, Patterns: %s, PerPattern: %s, Gender: %s},\n",
+						q(id), q(ru.displayName), patternMap(ru.patterns), q(ru.perPattern), q(ru.gender))
 				}
 				gb.WriteString("\t\t\t},\n")
 			}
@@ -556,6 +705,11 @@ var Units = map[string]*UnitData{}
 				q("hm"), q(g.resolveDurationPattern(ld.Tag, "hm")),
 				q("hms"), q(g.resolveDurationPattern(ld.Tag, "hms")),
 				q("ms"), q(g.resolveDurationPattern(ld.Tag, "ms")))
+			dv := g.derivationsFor(ld.Tag, allDerivations)
+			fmt.Fprintf(&gb, "\t\tDerivations: Derivations{TimesPlural0: %s, TimesPlural1: %s, PerPlural0: %s, PerPlural1: %s, PowerPlural0: %s, PowerPlural1: %s, PrefixPlural0: %s, PrefixPlural1: %s, TimesGender: %s, PerGender: %s, PowerGender: %s, PrefixGender: %s},\n",
+				q(dv.TimesPlural0), q(dv.TimesPlural1), q(dv.PerPlural0), q(dv.PerPlural1),
+				q(dv.PowerPlural0), q(dv.PowerPlural1), q(dv.PrefixPlural0), q(dv.PrefixPlural1),
+				q(dv.TimesGender), q(dv.PerGender), q(dv.PowerGender), q(dv.PrefixGender))
 			gb.WriteString("\t}\n")
 		}
 		gb.WriteString("}\n")
@@ -581,31 +735,48 @@ var listTypeKeys = [3][3]string{
 
 var listParts = []string{"start", "middle", "end", "2"}
 
-// listPart resolves one list pattern part. Candidates
-// are tried in order: the requested type at the
-// requested width, then the requested type at
-// fallback widths (short, then wide), then the
-// standard (and) type at the same widths; each
-// candidate is resolved along the locale chain.
+// listPart resolves one list pattern part. Candidate
+// orders match ICU ListFormatter data loading. For
+// the and and or types, candidates are the requested
+// type at the requested width, then at fallback
+// widths (short, then wide), then the and type at
+// the same widths. For the units type, the order is
+// units at the requested width, units short, and
+// wide, and at the requested width, units wide, and
+// short. Each candidate is resolved along the locale
+// chain.
 func (g *generator) listPart(tag string, typ, width int, part string) string {
-	widths := []int{width}
-	for _, w := range []int{1, 0} {
-		if w != width {
-			widths = append(widths, w)
+	var candidates [][2]int
+	if typ == 2 {
+		candidates = [][2]int{{2, width}, {2, 1}, {0, 0}, {0, width}, {2, 0}, {0, 1}}
+	} else {
+		widths := []int{width}
+		for _, w := range []int{1, 0} {
+			if w != width {
+				widths = append(widths, w)
+			}
+		}
+		types := []int{typ}
+		if typ != 0 {
+			types = append(types, 0)
+		}
+		for _, t := range types {
+			for _, w := range widths {
+				candidates = append(candidates, [2]int{t, w})
+			}
 		}
 	}
-	types := []int{typ}
-	if typ != 0 {
-		types = append(types, 0)
-	}
-	for _, t := range types {
-		for _, w := range widths {
-			key := listTypeKeys[t][w]
-			for _, loc := range g.chain(tag) {
-				if parts, ok := g.xmlFile(loc).lists[key]; ok {
-					if s, ok := parts[part]; ok {
-						return s
-					}
+	seen := map[[2]int]bool{}
+	for _, c := range candidates {
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		key := listTypeKeys[c[0]][c[1]]
+		for _, loc := range g.chain(tag) {
+			if parts, ok := g.xmlFile(loc).lists[key]; ok {
+				if s, ok := parts[part]; ok {
+					return s
 				}
 			}
 		}

@@ -6,21 +6,26 @@ package cldrdata
 // one unit at one width. Patterns maps plural
 // categories to unit patterns ("{0} meters");
 // PerPattern is the per-unit pattern ("{0} per
-// meter"), empty when CLDR carries none.
+// meter"), empty when CLDR carries none. Gender is
+// the unit's grammatical gender in the locale, empty
+// when CLDR carries none.
 type UnitPatterns struct {
 	DisplayName string
 	Patterns    map[string]string
 	PerPattern  string
+	Gender      string
 }
 
 // CompoundPatterns holds the CLDR compound-unit
 // patterns for one width: the per pattern, the
 // power2/power3 patterns by plural category (the
-// "" key is the count-less pattern), the plain
-// power patterns used in denominator position where
-// CLDR carries them, the times pattern, and the
-// SI/binary prefix patterns by compound type
-// ("10p3" is kilo, "1024p1" is kibi).
+// "" key is the count-less pattern; a key of the
+// form category+"\x00"+gender is the gender variant
+// of that category), the plain power patterns used
+// in denominator position where CLDR carries them,
+// the times pattern, and the SI/binary prefix
+// patterns by compound type ("10p3" is kilo,
+// "1024p1" is kibi).
 type CompoundPatterns struct {
 	Per       string
 	Power2    map[string]string
@@ -31,6 +36,21 @@ type CompoundPatterns struct {
 	Prefixes  map[string]string
 }
 
+// Derivations holds the CLDR grammatical derivation
+// rules for compound units: for each structure, the
+// plural derivation of each component ("one" selects
+// the one category, "compound" selects the
+// compound's category) and the component index the
+// compound gender derives from ("0" or "1").
+type Derivations struct {
+	TimesPlural0, TimesPlural1   string
+	PerPlural0, PerPlural1       string
+	PowerPlural0, PowerPlural1   string
+	PrefixPlural0, PrefixPlural1 string
+	TimesGender, PerGender       string
+	PowerGender, PrefixGender    string
+}
+
 // UnitData holds the resolved unit data for one
 // locale. Width indexes are 0=long, 1=short,
 // 2=narrow. DurationPatterns holds the CLDR
@@ -39,6 +59,7 @@ type UnitData struct {
 	Widths           [3]map[string]UnitPatterns
 	Compound         [3]CompoundPatterns
 	DurationPatterns map[string]string
+	Derivations      Derivations
 }
 
 // UnitCatalog lists the CLDR unit identifiers in the
