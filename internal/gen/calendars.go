@@ -586,7 +586,6 @@ func fillFromGregorian(cd, cdLocale, greg, gregLocale *calendarData, rootSynth, 
 	}
 }
 
-
 // mergeAvailableFormats resolves a calendar's
 // available formats following ICU's data build and
 // resource fallback: the locale's calendar formats
