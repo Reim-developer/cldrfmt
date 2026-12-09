@@ -102,6 +102,9 @@ type Formatter struct {
 
 	compactPrimary   int
 	compactSecondary int
+
+	parser        *numberParser
+	compactParser *compactParser
 }
 
 // Locale returns the Formatter's locale.
@@ -166,6 +169,7 @@ func Compile(loc locale.Locale, pattern string, opts ...Option) (*Formatter, err
 			f.applyCurrencySeparators()
 		}
 	}
+	f.parser = buildNumberParser(f)
 	return f, nil
 }
 
@@ -287,6 +291,7 @@ func newCompact(loc locale.Locale, style CompactStyle, code string, currencyComp
 		}
 		f.currency = cur
 	}
+	f.compactParser = buildCompactParser(f)
 	return f, nil
 }
 
