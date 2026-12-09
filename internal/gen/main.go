@@ -680,11 +680,11 @@ func (g *generator) writeLocales(path string, locales []*localeData) error {
 	subset := map[string]string{}
 	for k, v := range g.likelySubtags {
 		lang := k
-		if i := strings.Index(k, "_"); i > 0 {
+		if i := strings.Index(k, "-"); i > 0 {
 			lang = k[:i]
 		}
 		if langs[lang] || k == "und" {
-			subset[k] = v
+			subset[strings.ReplaceAll(k, "-", "_")] = strings.ReplaceAll(v, "-", "_")
 		}
 	}
 	var b strings.Builder
