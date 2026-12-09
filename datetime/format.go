@@ -76,10 +76,10 @@ func (c *formatContext) writeYearNumber(v, count int) {
 	}
 	if v < 0 {
 		c.write(c.f.minusSign())
-		c.writeNumber(-v, count, false)
+		c.writeNumber(-v, count, true)
 		return
 	}
-	c.writeNumber(v, count, false)
+	c.writeNumber(v, count, true)
 }
 
 // writeExtendedYear renders an extended or related
@@ -87,10 +87,10 @@ func (c *formatContext) writeYearNumber(v, count int) {
 func (c *formatContext) writeExtendedYear(v, count int) {
 	if v < 0 {
 		c.write(c.f.minusSign())
-		c.writeNumber(-v, count, false)
+		c.writeNumber(-v, count, true)
 		return
 	}
-	c.writeNumber(v, count, false)
+	c.writeNumber(v, count, true)
 }
 
 // fieldHandler renders one LDML field of the given count
@@ -118,22 +118,28 @@ func handleEra(c *formatContext, count int) {
 		c.writeNumber(c.cal.era, 1, false)
 		return
 	}
-	var names map[int]string
+	var order []map[int]string
 	switch {
 	case count >= 5:
-		names = cd.ErasNarrow
+		order = []map[int]string{cd.ErasNarrow, cd.ErasAbbr, cd.ErasNames}
 	case count == 4:
-		names = cd.ErasNames
+		order = []map[int]string{cd.ErasNames, cd.ErasAbbr, cd.ErasNarrow}
 	default:
-		names = cd.ErasAbbr
+		order = []map[int]string{cd.ErasAbbr, cd.ErasNames, cd.ErasNarrow}
 	}
-	c.write(names[c.cal.era])
+	for _, names := range order {
+		if name := names[c.cal.era]; name != "" {
+			c.write(name)
+			return
+		}
+	}
 }
 
 func handleWeekYear(c *formatContext, count int) {
 	// The week year is the extended year of the week
-	// the date belongs to; a two-digit count truncates
-	// it, as for the year field.
+	// the date belongs to, in every calendar; a
+	// two-digit count truncates it, as for the year
+	// field.
 	wy := c.cal.weekYearExt(c.f.cal, c.f.firstDay, c.f.minDays)
 	c.writeYearNumber(wy, count)
 }
@@ -166,7 +172,7 @@ func (c *formatContext) writeMonthNumber(standalone bool, count int) {
 		c.write(suf)
 		return
 	}
-	c.writeNumber(c.cal.month+1, count, false)
+	c.writeNumber(c.cal.monthOrdinal+1, count, false)
 }
 
 // monthName renders a textual month name, applying the
@@ -233,19 +239,48 @@ func handleStandaloneWeekday(c *formatContext, count int) {
 	c.write(dayName(c.cd, true, dayWidth(count), c.weekday))
 }
 
-func handleAmPm(c *formatContext, count int) {
+func (c *formatContext) amPmName(count int) string {
 	pm := 0
 	if c.hour >= 12 {
 		pm = 1
 	}
+	width := 1
 	switch {
 	case count >= 5:
-		c.write(c.cd.DayPeriods[2][pm])
+		width = 2
 	case count == 4:
-		c.write(c.cd.DayPeriods[0][pm])
-	default:
-		c.write(c.cd.DayPeriods[1][pm])
+		width = 0
 	}
+	for _, w := range []int{width, 1, 0, 2} {
+		if name := c.cd.DayPeriods[w][pm]; name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func handleAmPm(c *formatContext, count int) {
+	c.write(c.amPmName(count))
+}
+
+// handleDayPeriodB renders the b field: the am/pm
+// marker, with the noon name at exactly 12:00 where
+// the locale defines it at the requested width.
+func handleDayPeriodB(c *formatContext, count int) {
+	width := 1
+	switch {
+	case count >= 5:
+		width = 2
+	case count == 4:
+		width = 0
+	}
+	if c.hour == 12 {
+		if name := c.cd.DayPeriodNames[width][3]; name != "" {
+			c.write(name)
+			return
+		}
+	}
+	c.write(c.amPmName(count))
 }
 
 func handleFlexibleDayPeriod(c *formatContext, count int) {
@@ -304,8 +339,14 @@ func handleCyclicYear(c *formatContext, count int) {
 func quarterHandler(standalone bool) fieldHandler {
 	return func(c *formatContext, count int) {
 		q := c.cal.month/3 + 1
-		if count <= 2 || q > 4 {
+		if count <= 2 {
 			c.writeNumber(q, count, false)
+			return
+		}
+		if q > 4 {
+			// A fifth quarter (Coptic and Ethiopic
+			// month 13, Hebrew Elul) has no quarter
+			// name; ICU renders it empty.
 			return
 		}
 		names := c.cd.QuartersFormat
@@ -328,7 +369,7 @@ func handleWeekOfYear(c *formatContext, count int) {
 }
 
 func handleWeekOfMonth(c *formatContext, count int) {
-	c.writeNumber(c.cal.weekOfMonth(c.f.firstDay), count, false)
+	c.writeNumber(c.cal.weekOfMonth(c.f.firstDay, c.f.minDays), count, false)
 }
 
 func handleDayOfWeekInMonth(c *formatContext, count int) {
@@ -712,14 +753,26 @@ func (f *Formatter) exemplarCity(t time.Time) string {
 var fieldHandlers = [256]fieldHandler{
 	'G': handleEra,
 	'y': func(c *formatContext, count int) {
+		if c.f.japaneseGannen && c.cal.year == 1 && count == 1 {
+			c.write("元")
+			return
+		}
 		c.writeYearNumber(c.cal.year, count)
 	},
 	'Y': handleWeekYear,
 	'M': monthHandler(false),
 	'L': monthHandler(true),
-	'd': numericHandler(numericField{
-		value: func(c *formatContext) int { return c.cal.day },
-	}),
+	'd': func(c *formatContext, count int) {
+		if c.f.numOverride == "hanidec" && c.f.textualMonth {
+			if c.f.chineseDay {
+				c.write(chineseDayFormat(c.cal.day))
+			} else {
+				c.write(hanidecDayFormat(c.cal.day))
+			}
+			return
+		}
+		c.writeNumber(c.cal.day, count, false)
+	},
 	'D': numericHandler(numericField{
 		value: func(c *formatContext) int { return c.cal.dayOfYear },
 	}),
@@ -769,7 +822,7 @@ var fieldHandlers = [256]fieldHandler{
 	'O': handleZoneGMT,
 	'v': handleZoneGeneric,
 	'V': handleZoneID,
-	'b': handleFlexibleDayPeriod,
+	'b': handleDayPeriodB,
 }
 
 func (f *Formatter) appendFormat(dst []byte, t time.Time) []byte {
@@ -857,8 +910,6 @@ func (f *Formatter) dayPeriod(hour, count int) string {
 	return cd.DayPeriods[1][pm]
 }
 
-
-
 // dayWidth maps a field count to a day-name width index:
 // 0=wide, 1=abbreviated, 2=short, 3=narrow.
 func dayWidth(count int) int {
@@ -893,14 +944,20 @@ func localWeekday(weekday, firstDay int) int {
 // padding), using the locale's digits. For year fields
 // (year=true), count 2 renders the two-digit year.
 func (f *Formatter) appendNumber(dst []byte, v, count int, year bool) []byte {
-	if year && count == 2 {
-		v %= 100
+	if f.numOverride == "hebr" {
+		return f.appendAlgorithmicNumber(dst, v, count, year)
 	}
 	s := strconv.Itoa(v)
 	for i := len(s); i < count; i++ {
 		dst = f.appendDigits(dst, "0")
 	}
 	return f.appendDigits(dst, s)
+}
+
+// appendAlgorithmicNumber renders v in the formatter's
+// algorithmic numbering system (hanidec or hebr).
+func (f *Formatter) appendAlgorithmicNumber(dst []byte, v, count int, year bool) []byte {
+	return append(dst, hebrFormat(v, year)...)
 }
 
 // appendFraction appends count fractional-second digits
@@ -1288,6 +1345,17 @@ func standardFor(loc locale.Locale) [3][4]*Formatter {
 		kinds[1][s], err = Compile(loc, cd.TimeFormats[s])
 		if err != nil {
 			panic(fmt.Sprintf("datetime: CLDR time pattern for %s: %v", loc.Tag(), err))
+		}
+		kinds[0][s].numOverride = calendarNumbering(loc)
+		if kinds[0][s].numOverride == "hanidec" && strings.HasPrefix(loc.Tag(), "zh") {
+			kinds[0][s].chineseDay = true
+		}
+		if loc.Calendar() == "japanese" && strings.HasPrefix(loc.Tag(), "ja") {
+			for _, pt := range kinds[0][s].parts {
+				if pt.kind == partField && pt.field == 'G' && pt.count <= 4 {
+					kinds[0][s].japaneseGannen = true
+				}
+			}
 		}
 	}
 	actual, _ := standardFormatters.LoadOrStore(key, kinds)

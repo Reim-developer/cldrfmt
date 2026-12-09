@@ -53,11 +53,10 @@ func TestPatternFields(t *testing.T) {
 	}{
 		{"en-US", "yyyy-MM-dd", time.Date(2026, 1, 5, 0, 0, 0, 0, utc), "2026-01-05"},
 		{"en-US", "yy", time.Date(2026, 1, 5, 0, 0, 0, 0, utc), "26"},
-		// The Gregorian calendar is hybrid: instants
-		// before 1582-10-15 carry Julian fields, so the
-		// proleptic 999-01-05 instant is 998-12-31.
-		{"en-US", "y", time.Date(999, 1, 5, 0, 0, 0, 0, utc), "998"},
-		{"en-US", "yyyy", time.Date(999, 1, 5, 0, 0, 0, 0, utc), "0998"},
+		// The Gregorian calendar is proleptic: fields
+		// agree with time.Time for every date.
+		{"en-US", "y", time.Date(999, 1, 5, 0, 0, 0, 0, utc), "999"},
+		{"en-US", "yyyy", time.Date(999, 1, 5, 0, 0, 0, 0, utc), "0999"},
 		{"en-US", "G y", time.Date(0, 3, 15, 0, 0, 0, 0, utc), "BC 1"},
 		{"en-US", "GGGG y", time.Date(-43, 3, 15, 0, 0, 0, 0, utc), "Before Christ 44"},
 		{"en-US", "D", time.Date(2024, 12, 31, 0, 0, 0, 0, utc), "366"},

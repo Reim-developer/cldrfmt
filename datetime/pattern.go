@@ -126,6 +126,20 @@ type Formatter struct {
 	cd       *cldrdata.CalendarData
 	firstDay int
 	minDays  int
+	// numOverride is the algorithmic numbering system
+	// ("hanidec" or "hebr") ICU applies to standard
+	// formats for this calendar and locale; empty for
+	// pattern-compiled formatters.
+	numOverride string
+	// chineseDay selects the zh Chinese day style
+	// (初一, 廿一) for the day field.
+	chineseDay bool
+	// textualMonth reports whether the pattern has a
+	// textual month field (M or L with count >= 3).
+	textualMonth bool
+	// japaneseGannen renders Japanese era year 1 as
+	// 元, as ICU standard formats do.
+	japaneseGannen bool
 }
 
 // Compile compiles an LDML date pattern (UTS #35, Part 4)
@@ -146,11 +160,17 @@ func Compile(loc locale.Locale, pattern string) (*Formatter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Formatter{
+	f := &Formatter{
 		loc: loc, pattern: pattern, parts: parts,
 		cal: engineFor(loc.Calendar()), cd: loc.CalendarData(),
 		firstDay: loc.FirstDay(), minDays: loc.MinDays(),
-	}, nil
+	}
+	for _, pt := range parts {
+		if pt.kind == partField && (pt.field == 'M' || pt.field == 'L') && pt.count >= 3 {
+			f.textualMonth = true
+		}
+	}
+	return f, nil
 }
 
 // Pattern returns the pattern the Formatter was compiled

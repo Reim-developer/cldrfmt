@@ -23,11 +23,17 @@ const jdnEpoch = 2440588 // JDN of 1970-01-01
 // calFields holds the calendar fields of one absolute
 // day, in ICU Calendar field terms.
 type calFields struct {
-	era           int
-	year          int // YEAR field (year of era for era calendars)
-	extYear       int // EXTENDED_YEAR
-	month         int // MONTH, 0-based
-	monthKey      int // index into CalendarData month name slices
+	era      int
+	year     int // YEAR field (year of era for era calendars)
+	extYear  int // EXTENDED_YEAR
+	month    int // MONTH, 0-based
+	monthKey int // index into CalendarData month name slices
+	// monthOrdinal is the 0-based ordinal of the month
+	// within the year; Hebrew numeric months count
+	// ordinals (the absent Adar I slot of a non-leap
+	// year is skipped). For other calendars it equals
+	// month.
+	monthOrdinal  int
 	leapMonth     bool
 	leapYear      bool
 	day           int
@@ -193,7 +199,7 @@ var japaneseEraStarts = []struct {
 func japaneseEraStartJDN(era int) int64 {
 	for _, e := range japaneseEraStarts {
 		if e.era == era {
-			return hybridJDN(e.year, e.month, e.day)
+			return gregorianJDN(e.year, e.month, e.day)
 		}
 	}
 	return 0
@@ -408,22 +414,27 @@ func hebrewLeap(y int) bool {
 // hebrewNewYear returns the JDN of 1 Tishri of year y.
 func hebrewNewYear(y int) int64 {
 	months := floorDiv(int64(235*y-234), 19)
-	parts := 12084 + 765433*months
+	// Molad tohu is day 2 (Monday), 5 hours 204 parts
+	// after the start of the Hebrew day (18:00).
+	parts := 5604 + 765433*months
 	day := floorDiv(parts, 25920)
 	p := floorMod(parts, 25920)
-	if p >= 19440 {
-		day++
-	}
 	wd := floorMod(day+1, 7) // Sunday = 0; day 0 is Monday
-	switch {
-	case wd == 0 || wd == 3 || wd == 5:
-		day++
-	case wd == 2 && p >= 9924 && !hebrewLeap(y):
-		day += 2
-	case wd == 1 && p >= 16789 && hebrewLeap(y-1):
-		day++
+	// The postponement rules: molad zaken (molad at or
+	// after noon), GaTRaD (Tuesday molad at or after
+	// 9h204p in a non-leap year), and BeTuTaKPaT
+	// (Monday molad at or after 15h589p after a leap
+	// year) postpone by one day; Lo ADU then keeps
+	// Rosh Hashanah off Sunday, Wednesday, and Friday.
+	delay := int64(0)
+	if p >= 19440 || (wd == 2 && p >= 9924 && !hebrewLeap(y)) ||
+		(wd == 1 && p >= 16789 && hebrewLeap(y-1)) {
+		delay = 1
 	}
-	return hebrewEpochJDN + day
+	if wd2 := floorMod(day+delay+1, 7); wd2 == 0 || wd2 == 3 || wd2 == 5 {
+		delay++
+	}
+	return hebrewEpochJDN + day + delay
 }
 
 func hebrewYearLength(y int) int {
@@ -507,7 +518,7 @@ func indianMonthLengths(y int) []int {
 func (e *calEngine) yearStartJDN(y int) int64 {
 	switch e.kind {
 	case kindGregorian, kindBuddhist, kindJapanese, kindROC:
-		return hybridJDN(y, 1, 1)
+		return gregorianJDN(y, 1, 1)
 	case kindPersian:
 		return persianYearStart(y)
 	case kindIslamicCivil:
@@ -547,9 +558,9 @@ func (e *calEngine) monthLengths(y int) []int {
 	case kindGregorian, kindBuddhist, kindJapanese, kindROC:
 		out := make([]int, 12)
 		for m := 1; m <= 12; m++ {
-			out[m-1] = int(hybridJDN(y, m+1, 1) - hybridJDN(y, m, 1))
+			out[m-1] = int(gregorianJDN(y, m+1, 1) - gregorianJDN(y, m, 1))
 			if m == 12 {
-				out[m-1] = int(hybridJDN(y+1, 1, 1) - hybridJDN(y, 12, 1))
+				out[m-1] = int(gregorianJDN(y+1, 1, 1) - gregorianJDN(y, 12, 1))
 			}
 		}
 		return out
@@ -598,12 +609,13 @@ func sumLengths(lengths []int, n int) int64 {
 func (e *calEngine) fieldsFromJDN(jdn int64) calFields {
 	switch e.kind {
 	case kindGregorian, kindBuddhist, kindJapanese, kindROC:
-		gy, gm, gd := hybridFromJDN(jdn)
+		gy, gm, gd := civilFromDays(jdn - jdnEpoch)
 		f := calFields{
 			extYear: gy, month: gm - 1, monthKey: gm - 1, day: gd,
-			jdn: jdn, newYearJDN: hybridJDN(gy, 1, 1),
-			monthStartJDN: hybridJDN(gy, gm, 1), relatedYear: gy,
+			jdn: jdn, newYearJDN: gregorianJDN(gy, 1, 1),
+			monthStartJDN: gregorianJDN(gy, gm, 1), relatedYear: gy,
 		}
+		f.monthOrdinal = f.month
 		f.dayOfYear = int(jdn - f.newYearJDN + 1)
 		switch e.kind {
 		case kindGregorian:
@@ -636,7 +648,7 @@ func (e *calEngine) fieldsFromJDN(jdn int64) calFields {
 func japaneseEraYear(jdn int64, gy int) (int, int) {
 	for i := len(japaneseEraStarts) - 1; i >= 0; i-- {
 		e := japaneseEraStarts[i]
-		if jdn >= hybridJDN(e.year, e.month, e.day) {
+		if jdn >= gregorianJDN(e.year, e.month, e.day) {
 			return e.era, gy - e.year + 1
 		}
 	}
@@ -679,9 +691,9 @@ func (e *calEngine) chineseFields(jdn int64) calFields {
 		leap = ordinal == leapIdx+1
 	}
 	return calFields{
-		era: int(floorDiv(int64(ext+2636), 60)) + 1,
-		year: int(floorMod(int64(ext+2636), 60)) + 1,
-		extYear: ext, month: month, monthKey: month,
+		era:     int(floorDiv(int64(ext+2636), 60)) + 1,
+		year:    int(floorMod(int64(ext+2636), 60)) + 1,
+		extYear: ext, month: month, monthKey: month, monthOrdinal: month,
 		leapMonth: leap, leapYear: leapIdx >= 0,
 		day: int(rem) + 1, dayOfYear: int(clamped-chineseStarts[i]) + 1,
 		jdn: jdn, newYearJDN: chineseStarts[i],
@@ -710,8 +722,9 @@ func (e *calEngine) hebrewFields(jdn int64) calFields {
 	}
 	return calFields{
 		era: 0, year: y, extYear: y, month: slot, monthKey: slot,
-		leapYear: hebrewLeap(y),
-		day: int(rem) + 1, dayOfYear: int(jdn-hebrewNewYear(y)) + 1,
+		monthOrdinal: ordinal,
+		leapYear:     hebrewLeap(y),
+		day:          int(rem) + 1, dayOfYear: int(jdn-hebrewNewYear(y)) + 1,
 		jdn: jdn, newYearJDN: hebrewNewYear(y),
 		monthStartJDN: jdn - rem, relatedYear: y - 3760,
 	}
@@ -719,6 +732,13 @@ func (e *calEngine) hebrewFields(jdn int64) calFields {
 
 // ordinalFields handles calendars whose months are a
 // simple ordinal sequence within the year.
+// hybridExtYear returns the extended year of a JDN in
+// the hybrid Julian/Gregorian calendar.
+func hybridExtYear(jdn int64) int {
+	y, _, _ := hybridFromJDN(jdn)
+	return y
+}
+
 func (e *calEngine) ordinalFields(jdn int64) calFields {
 	y := e.yearOfJDN(jdn)
 	lengths := e.monthLengths(y)
@@ -729,7 +749,7 @@ func (e *calEngine) ordinalFields(jdn int64) calFields {
 		month++
 	}
 	f := calFields{
-		extYear: y, month: month, monthKey: month,
+		extYear: y, month: month, monthKey: month, monthOrdinal: month,
 		day: int(rem) + 1, dayOfYear: int(jdn-e.yearStartJDN(y)) + 1,
 		jdn: jdn, newYearJDN: e.yearStartJDN(y), monthStartJDN: jdn - rem,
 	}
@@ -738,8 +758,7 @@ func (e *calEngine) ordinalFields(jdn int64) calFields {
 		f.era, f.year, f.relatedYear = 0, y, y+622
 	case kindIslamicCivil, kindIslamicTable, kindUmalqura:
 		f.era, f.year = 0, y
-		ry, _, _ := civilFromDays(e.yearStartJDN(y) - jdnEpoch)
-		f.relatedYear = ry
+		f.relatedYear = islamicRelatedYear(y)
 	case kindCoptic:
 		if y >= 1 {
 			f.era, f.year = 1, y
@@ -816,14 +835,39 @@ func (f calFields) weekYearExt(e *calEngine, firstDay, minDays int) int {
 	return f.extYear
 }
 
+// weekYearField converts an extended week year to the
+// YEAR-field value the Y field renders: the era year
+// of the week year's first Gregorian day for the
+// Gregorian-derived calendars, the cyclic year at the
+// week year's start for Chinese, and the extended
+// year itself where YEAR equals EXTENDED_YEAR.
+func (e *calEngine) weekYearField(wyExt, firstDay, minDays int) int {
+	switch e.kind {
+	case kindBuddhist:
+		return wyExt + 543
+	case kindJapanese, kindROC:
+		return e.fieldsFromJDN(gregorianJDN(wyExt, 1, 1)).year
+	case kindChinese:
+		return e.fieldsFromJDN(startOfWeekYearJDN(e, wyExt, firstDay, minDays)).year
+	}
+	return wyExt
+}
+
 func (f calFields) weekOfYear(e *calEngine, firstDay, minDays int) int {
 	wy := f.weekYearExt(e, firstDay, minDays)
 	return int((f.jdn-startOfWeekYearJDN(e, wy, firstDay, minDays))/7) + 1
 }
 
-func (f calFields) weekOfMonth(firstDay int) int {
+func (f calFields) weekOfMonth(firstDay, minDays int) int {
 	offset := mod7(weekdayOfJDN(f.monthStartJDN) - firstDay)
-	return (f.day-1+offset)/7 + 1
+	// The first partial week counts as week 1 only
+	// when it holds at least minDays days of the
+	// month; otherwise its days are week 0.
+	w := (f.day+offset-1)/7 + 1
+	if 7-offset < minDays {
+		w--
+	}
+	return w
 }
 
 // --- Parse resolution primitives ---
@@ -905,6 +949,56 @@ func (e *calEngine) extFromEraYoe(era, yoe int) int {
 	}
 }
 
+// islamicRelatedYear converts an Islamic year to its
+// related Gregorian year using the arithmetic
+// approximation of ICU's IslamicCalendar (67 Islamic
+// years span 65 Gregorian years, with the extra years
+// distributed at a fixed point in the cycle). The
+// result is a function of the year number alone.
+func islamicRelatedYear(y int) int {
+	cyc := 0
+	if y >= 1397 {
+		q := (y - 1397) / 67
+		r := (y - 1397) % 67
+		cyc = 2 * q
+		if r >= 33 {
+			cyc++
+		}
+	} else {
+		q := (y-1396)/67 - 1
+		r := (-(y - 1396)) % 67
+		cyc = 2 * q
+		if r <= 33 {
+			cyc++
+		}
+	}
+	return y + 579 - cyc
+}
+
+// islamicYearFromRelated inverts islamicRelatedYear
+// using ICU's firstIslamicStartYearFromGrego
+// approximation (65 Gregorian years span 67 Islamic
+// years).
+func islamicYearFromRelated(g int) int {
+	cyc := 0
+	if g >= 1977 {
+		q := (g - 1977) / 65
+		r := (g - 1977) % 65
+		cyc = 2 * q
+		if r >= 32 {
+			cyc++
+		}
+	} else {
+		q := (g-1976)/65 - 1
+		r := (-(g - 1976)) % 65
+		cyc = 2 * q
+		if r <= 32 {
+			cyc++
+		}
+	}
+	return g - 579 + cyc
+}
+
 // relatedToExt converts a related year (r field) to an
 // extended year.
 func (e *calEngine) relatedToExt(r int) int {
@@ -920,18 +1014,7 @@ func (e *calEngine) relatedToExt(r int) int {
 	case kindIndian:
 		return r - 79
 	case kindIslamicCivil, kindIslamicTable, kindUmalqura:
-		y := e.yearOfJDN(gregorianJDN(r, 7, 1))
-		for {
-			ry, _, _ := civilFromDays(e.yearStartJDN(y) - jdnEpoch)
-			if ry == r {
-				return y
-			}
-			if ry < r {
-				y++
-			} else {
-				y--
-			}
-		}
+		return islamicYearFromRelated(r)
 	default:
 		return r
 	}
@@ -944,7 +1027,28 @@ func (e *calEngine) relatedToExt(r int) int {
 // numeric week-of-month resolution (equal to monthStart
 // for other calendars) and whether the Hebrew numeric
 // week anomaly applies.
-func (e *calEngine) resolveMonth(extYear int, monthVal int64, kind monthKind, leap bool) (int, int64, int64, bool) {
+// monthOrder records the stamp order of the month
+// field against the year fields, which ICU's Hebrew
+// month resolution depends on.
+type monthOrder int
+
+const (
+	orderNone       monthOrder = iota // no year field set
+	orderYearFirst                    // a year field precedes the month
+	orderMonthFirst                   // the month precedes every year field
+)
+
+// gregorianDerived reports whether the calendar uses
+// hybrid Julian/Gregorian fields.
+func (e *calEngine) gregorianDerived() bool {
+	switch e.kind {
+	case kindGregorian, kindBuddhist, kindJapanese, kindROC:
+		return true
+	}
+	return false
+}
+
+func (e *calEngine) resolveMonth(extYear int, monthVal int64, kind monthKind, leap bool, order monthOrder) (int, int64, int64, bool) {
 	m := int(monthVal)
 	switch e.kind {
 	case kindChinese:
@@ -965,7 +1069,7 @@ func (e *calEngine) resolveMonth(extYear int, monthVal int64, kind monthKind, le
 		start := e.yearStartJDN(y) + sumLengths(e.monthLengths(y), ordinal)
 		return y, start, start, false
 	case kindHebrew:
-		return e.resolveHebrewMonth(extYear, m, kind)
+		return e.resolveHebrewMonth(extYear, m, kind, leap, order)
 	case kindCoptic, kindEthiopic:
 		total := int64(extYear)*13 + monthVal
 		y := int(floorDiv(total, 13))
@@ -981,22 +1085,44 @@ func (e *calEngine) resolveMonth(extYear int, monthVal int64, kind monthKind, le
 	}
 }
 
-func (e *calEngine) resolveHebrewMonth(extYear, m int, kind monthKind) (int, int64, int64, bool) {
+func (e *calEngine) resolveHebrewMonth(extYear, m int, kind monthKind, leap bool, order monthOrder) (int, int64, int64, bool) {
 	leapY := hebrewLeap(extYear)
 	ordinal := m
-	if kind == monthNumeric {
-		if m == 5 && !leapY {
-			ordinal++
+	switch kind {
+	case monthNumeric:
+		// ICU resolves a numeric Hebrew month
+		// against the year in stamp order: with no
+		// year field the MONTH value is a slot in
+		// the default year; a preceding year field
+		// makes it an ordinal (with the Elul slot
+		// rolling past a non-leap year end); a
+		// following year field shifts Adar I of a
+		// non-leap year to Nisan.
+		switch order {
+		case orderNone:
+			if !leapY && m >= 6 {
+				ordinal--
+			}
+		case orderYearFirst:
+			if !leapY && m >= 12 {
+				ordinal++
+			}
+		case orderMonthFirst:
+			if !leapY && m == 5 {
+				ordinal++
+			}
 		}
-		if m >= 13 && !leapY {
-			ordinal++
-		}
-	} else {
-		if !leapY && m >= 6 {
+	case monthText:
+		if leap {
+			// A leap-variant name (Adar II) resolves
+			// seven ordinals past its slot.
+			ordinal = m + 7
+		} else if !leapY && m >= 6 {
 			ordinal--
 		}
-		if !leapY && m >= 13 {
-			ordinal++
+	default: // monthQuarter: m is a slot
+		if !leapY && m >= 6 {
+			ordinal--
 		}
 	}
 	y, ord := extYear, ordinal
