@@ -40,15 +40,76 @@ then applies CLDR locale inheritance (parentLocales
 overrides, then script and region truncation) to select
 a supported locale.
 
+The Unicode calendar keyword (`-u-ca-<calendar>`)
+selects the locale's calendar. `Locale.Calendar()`
+returns the selected BCP 47 calendar name. Without the
+keyword, the locale's CLDR default calendar applies:
+Buddhist for th-TH, Persian for fa-IR, and Gregorian
+for every other supported locale. A syntactically
+valid but unsupported calendar value returns
+`ErrUnsupportedCalendar`. The supported calendars are
+specified under Date and time formatting.
+
 ## Date and time formatting
 
 The `datetime` package formats `time.Time` values with
-LDML date field patterns (UTS #35, Part 4). The
-calendar is the proleptic Gregorian calendar; calendar
-fields and the zone offset are taken from the
-`time.Time` value as given, including its location.
-The package does not import `time/tzdata`; location
-data is the caller's responsibility.
+LDML date field patterns (UTS #35, Part 4) in the
+locale's selected calendar. Calendar fields are
+computed from the instant in the `time.Time` value's
+location; the zone offset is taken from the value as
+given. The package does not import `time/tzdata`;
+location data is the caller's responsibility.
+
+### Calendars
+
+The supported calendars, by BCP 47 name, are:
+
+| Calendar | Reckoning |
+| --- | --- |
+| `gregory` | Proleptic Gregorian |
+| `buddhist` | Gregorian fields; year offset +543, Buddhist era |
+| `japanese` | Gregorian fields; Japanese imperial eras |
+| `roc` | Gregorian fields; Republic of China year (Gregorian year − 1911) |
+| `iso8601` | Gregorian fields; ISO 8601 week parameters (Monday first day, minimal days 4) |
+| `persian` | Persian (Solar Hijri) arithmetic calendar |
+| `islamic` | Islamic calendar (civil arithmetic) |
+| `islamic-civil` | Islamic civil (tabular) calendar |
+| `islamic-tbla` | Islamic tabular calendar with astronomical epoch |
+| `islamic-rgsa` | Islamic calendar with Saudi Arabia epoch |
+| `islamic-umalqura` | Islamic Umalqura calendar (table) |
+| `hebrew` | Hebrew arithmetic calendar, with leap months |
+| `chinese` | Chinese lunisolar calendar (table), with leap months |
+| `coptic` | Coptic arithmetic calendar |
+| `ethiopic` | Ethiopic arithmetic calendar |
+| `indian` | Indian national (Saka) arithmetic calendar |
+
+The Gregorian-derived calendars (`gregory`, `buddhist`,
+`japanese`, `roc`, `iso8601`) use proleptic Gregorian
+reckoning for every date, matching `time.Time`
+semantics; ICU's default hybrid Julian/Gregorian
+cutover before 1582-10-15 is not reproduced. Japanese
+era boundaries are exact, including the Reiwa era
+beginning 2019-05-01. The cyclic year name field (`U`)
+renders the sexagenary cycle name for the Japanese
+and Chinese calendars.
+
+The table calendars carry finite year tables: Chinese
+years −10000 to 20000, Islamic table years −10000 to
+20000, and Umalqura years 1300 to 1600 AH. Parsing a
+date that resolves outside its calendar's table range
+returns an error. Formatting is infallible: outside
+the table range, Chinese years extrapolate by whole
+365-day years from the nearest table edge, and the
+Islamic table calendars fall back to civil tabular
+arithmetic; formatted output outside the table range
+is therefore approximate.
+
+Standard styles use the algorithmic numbering systems
+ICU applies per calendar and locale: `hanidec` for
+the Chinese calendar in Japanese and Chinese locales
+(including the Chinese day styles), and `hebr` for
+the Hebrew calendar in Hebrew locales. Compiled
+patterns use the locale numbering system.
 
 ### Pattern compilation
 
@@ -115,7 +176,7 @@ and a message; it matches `ErrInvalidPattern` with
 | `u` | Extended year | zero-padded to count; negative years carry the locale minus sign |
 | `r` | Related Gregorian year | as `u` |
 | `g` | Julian day number | zero-padded to count |
-| `U` | Cyclic year name | as `y` for the Gregorian calendar (cyclic names belong to cyclic calendars) |
+| `U` | Cyclic year name | sexagenary cycle name for the Japanese and Chinese calendars; as `y` otherwise |
 
 Numeric fields use the locale's numbering system
 digits. ISO 8601 offsets (`Z` counts 1-3 and 5, `X`,
@@ -197,10 +258,11 @@ Parsing semantics follow ICU:
 Fields that cannot round-trip: narrow names are not
 matched (ICU does not match them either), and a
 specific zone name (`z`) loses the zone identity,
-resolving to a named offset. The calendar is the
-proleptic Gregorian calendar for every date; ICU's
-default hybrid Julian/Gregorian cutover before
-1582-10-15 is not reproduced.
+resolving to a named offset. Field resolution uses
+the locale's selected calendar: era, month, and leap
+month fields resolve in that calendar, and a resolved
+date outside a table calendar's supported range (see
+Calendars) is an error.
 
 ## Number formatting
 
@@ -415,11 +477,7 @@ malformed patterns and invalid locale tags.
 Formatting and parsing output is verified against ICU
 reference behavior for the supported locales and the
 subsets specified above: date and time formatting and
-parsing, plural category selection, number formatting
-and parsing, relative time formatting, and skeleton
-matching. The Gregorian
-calendar is used for every locale, including locales
-whose CLDR default calendar differs (for example
-th-TH); skeleton matching therefore returns Gregorian
-patterns for th-TH where ICU's default generator
-returns Buddhist-calendar patterns.
+parsing in each supported calendar, plural category
+selection, number formatting and parsing, relative
+time formatting, and skeleton matching per selected
+calendar.

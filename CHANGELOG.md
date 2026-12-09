@@ -3,6 +3,30 @@
 All user-visible changes to cldrfmt are recorded here,
 newest first.
 
+## Unreleased
+
+- Non-Gregorian calendars: Buddhist, Japanese, ROC,
+  Persian, Islamic (civil, tabular, Saudi Arabia
+  epoch, and Umalqura), Hebrew, Chinese, Coptic,
+  Ethiopic, Indian (Saka), and ISO 8601 week
+  parameters, selected by the BCP 47 `-u-ca-` keyword
+  (`Locale.Calendar()` reports the selection;
+  unsupported calendar values return
+  `ErrUnsupportedCalendar`). Date and time formatting,
+  parsing, and skeleton matching operate in the
+  selected calendar, including era and cyclic year
+  names and leap months.
+- Changed behavior: locales now format and parse in
+  their CLDR default calendar. th-TH uses the Buddhist
+  calendar and fa-IR the Persian calendar where
+  earlier versions used the Gregorian calendar for
+  every locale; select `-u-ca-gregory` for Gregorian
+  fields in those locales.
+- Table calendars (Chinese, Islamic table, Umalqura)
+  reject parsed dates outside their table ranges;
+  formatting outside the range extrapolates as
+  specified in docs/api.md.
+
 ## 0.2.0 — 2026-12-09
 
 - Locale coverage widened from 20 to 64 locales.
