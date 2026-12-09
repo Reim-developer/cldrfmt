@@ -348,8 +348,35 @@ var RelativeUnitNames = []string{"year", "quarter", "month", "week", "day", "hou
 // relative time units by style and unit.
 var RelativeTimes = map[string][3][8]RelativeUnit{
 `)
-	for _, ld := range locales {
-		fields := g.merged(ld.Tag, "cldr-dates-full", "dateFields.json", func(doc map[string]any) map[string]any {
+	unitLiteral := func(f map[string]any) string {
+		var relCells []string
+		for _, n := range []int{-2, -1, 0, 1, 2} {
+			if s := str(f, fmt.Sprintf("relative-type-%d", n)); s != "" {
+				relCells = append(relCells, fmt.Sprintf("%d: %s", n, q(s)))
+			}
+		}
+		rel := "nil"
+		if len(relCells) > 0 {
+			rel = "map[int]string{" + strings.Join(relCells, ", ") + "}"
+		}
+		patMap := func(dir string) string {
+			m := dig(f, "relativeTime-type-"+dir)
+			var cells []string
+			for _, cat := range pluralCategories {
+				if s := str(m, "relativeTimePattern-count-"+cat); s != "" {
+					cells = append(cells, fmt.Sprintf("%s: %s", q(cat), q(s)))
+				}
+			}
+			if len(cells) == 0 {
+				return "nil"
+			}
+			return "map[string]string{" + strings.Join(cells, ", ") + "}"
+		}
+		return fmt.Sprintf("{DisplayName: %s, Relative: %s, Future: %s, Past: %s}",
+			q(str(f, "displayName")), rel, patMap("future"), patMap("past"))
+	}
+	fieldsOf := func(tag string) map[string]any {
+		return g.merged(tag, "cldr-dates-full", "dateFields.json", func(doc map[string]any) map[string]any {
 			main := dig(doc, "main")
 			for _, v := range main {
 				if lm, ok := v.(map[string]any); ok {
@@ -358,36 +385,33 @@ var RelativeTimes = map[string][3][8]RelativeUnit{
 			}
 			return nil
 		})
+	}
+	for _, ld := range locales {
+		fields := fieldsOf(ld.Tag)
 		fmt.Fprintf(&b, "\t%s: {\n", q(ld.Tag))
 		for _, style := range relativeStyles {
 			b.WriteString("\t\t{\n")
 			for _, unit := range relativeUnits {
-				f := dig(fields, unit+style)
-				var relCells []string
-				for _, n := range []int{-2, -1, 0, 1, 2} {
-					if s := str(f, fmt.Sprintf("relative-type-%d", n)); s != "" {
-						relCells = append(relCells, fmt.Sprintf("%d: %s", n, q(s)))
-					}
-				}
-				rel := "nil"
-				if len(relCells) > 0 {
-					rel = "map[int]string{" + strings.Join(relCells, ", ") + "}"
-				}
-				patMap := func(dir string) string {
-					m := dig(f, "relativeTime-type-"+dir)
-					var cells []string
-					for _, cat := range pluralCategories {
-						if s := str(m, "relativeTimePattern-count-"+cat); s != "" {
-							cells = append(cells, fmt.Sprintf("%s: %s", q(cat), q(s)))
-						}
-					}
-					if len(cells) == 0 {
-						return "nil"
-					}
-					return "map[string]string{" + strings.Join(cells, ", ") + "}"
-				}
-				fmt.Fprintf(&b, "\t\t\t{DisplayName: %s, Relative: %s, Future: %s, Past: %s},\n",
-					q(str(f, "displayName")), rel, patMap("future"), patMap("past"))
+				fmt.Fprintf(&b, "\t\t\t%s,\n", unitLiteral(dig(fields, unit+style)))
+			}
+			b.WriteString("\t\t},\n")
+		}
+		b.WriteString("\t},\n")
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(`// RelativeWeekdays maps each supported BCP 47 tag to
+// its weekday relative forms by style and weekday
+// (Sunday first). Weekday fields carry relative forms
+// for -1, 0, and 1 and numeric patterns.
+var RelativeWeekdays = map[string][3][7]RelativeUnit{
+`)
+	for _, ld := range locales {
+		fields := fieldsOf(ld.Tag)
+		fmt.Fprintf(&b, "\t%s: {\n", q(ld.Tag))
+		for _, style := range relativeStyles {
+			b.WriteString("\t\t{\n")
+			for _, wd := range dayKeys {
+				fmt.Fprintf(&b, "\t\t\t%s,\n", unitLiteral(dig(fields, wd+style)))
 			}
 			b.WriteString("\t\t},\n")
 		}

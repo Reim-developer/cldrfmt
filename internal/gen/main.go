@@ -5,12 +5,16 @@
 //
 // Usage:
 //
-//	go run ./internal/gen -cldr /path/to/cldr-json -out internal/cldrdata
+//	go run ./internal/gen -cldr /path/to/cldr-json -xml /path/to/cldr-common -out internal/cldrdata
 //
 // The -cldr directory is the root of an extracted
 // cldr-<version>-json-full.zip release, containing the
 // cldr-dates-full, cldr-core, and cldr-numbers-full
-// packages. CLDR locale inheritance (parentLocales plus
+// packages. The -xml directory is the common directory
+// of an extracted cldr-common-<version>.zip release; it
+// supplies the root exemplar cities and the BCP 47 time
+// zone short IDs, which the JSON packages do not carry.
+// CLDR locale inheritance (parentLocales plus
 // subtag truncation, ending at root) is resolved here, at
 // generation time, so the emitted tables are complete per
 // supported locale and the runtime performs plain lookups.
@@ -18,9 +22,11 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"flag"
 	"fmt"
 	"go/format"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,13 +50,14 @@ var supportedLocales = []string{
 
 func main() {
 	cldrDir := flag.String("cldr", "", "path to extracted CLDR JSON release root")
+	xmlDir := flag.String("xml", "", "path to extracted CLDR common XML directory")
 	outDir := flag.String("out", "internal/cldrdata", "output directory")
 	flag.Parse()
-	if *cldrDir == "" {
-		fmt.Fprintln(os.Stderr, "gen: -cldr is required")
+	if *cldrDir == "" || *xmlDir == "" {
+		fmt.Fprintln(os.Stderr, "gen: -cldr and -xml are required")
 		os.Exit(2)
 	}
-	g := &generator{root: *cldrDir}
+	g := &generator{root: *cldrDir, xmlRoot: *xmlDir}
 	if err := g.loadSupplemental(); err != nil {
 		fatal(err)
 	}
@@ -96,6 +103,7 @@ func fatal(err error) {
 
 type generator struct {
 	root          string
+	xmlRoot       string
 	parents       map[string]string
 	likelySubtags map[string]string
 	weekFirstDay  map[string]string
@@ -350,6 +358,7 @@ func patternOf(m map[string]any, key string) string {
 
 type zoneNames struct {
 	LongStd, LongDst, ShortStd, ShortDst string
+	LongGen, ShortGen                    string
 }
 
 type metazoneNames struct {
@@ -371,6 +380,8 @@ type localeData struct {
 	Region       string
 	MonthsFormat [3][12]string // wide, abbreviated, narrow
 	MonthsStand  [3][12]string
+	QuartersFormat [3][4]string // wide, abbreviated, narrow
+	QuartersStand  [3][4]string
 	DaysFormat   [4][7]string // wide, abbreviated, short, narrow; Sunday first
 	DaysStand    [4][7]string
 	ErasAbbr     [2]string
@@ -397,6 +408,10 @@ type localeData struct {
 	MinDays        int
 	Metazones      map[string]metazoneNames
 	Zones          map[string]zoneNames
+	// ExemplarCities holds per-zone exemplar city
+	// overrides for this locale; zones absent here use
+	// the root exemplar city or the ID-derived fallback.
+	ExemplarCities map[string]string
 }
 
 var dayPeriodKeys = []string{
@@ -475,6 +490,7 @@ func parseDayMinutes(s string) int {
 }
 
 var monthKeys = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+var quarterKeys = []string{"1", "2", "3", "4"}
 var dayKeys = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 var widthKeys3 = []string{"wide", "abbreviated", "narrow"}
 var widthKeys4 = []string{"wide", "abbreviated", "short", "narrow"}
@@ -511,6 +527,15 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 		for mi, mk := range monthKeys {
 			ld.MonthsFormat[wi][mi] = str(fm, mk)
 			ld.MonthsStand[wi][mi] = str(sm, mk)
+		}
+	}
+	quarters := dig(greg, "quarters")
+	for wi, w := range widthKeys3 {
+		fq := dig(quarters, "format", w)
+		sq := dig(quarters, "stand-alone", w)
+		for qi, qk := range quarterKeys {
+			ld.QuartersFormat[wi][qi] = str(fq, qk)
+			ld.QuartersStand[wi][qi] = str(sq, qk)
 		}
 	}
 	days := dig(greg, "days")
@@ -571,6 +596,7 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 	// names, so short format falls back to localized GMT).
 	ld.Metazones = map[string]metazoneNames{}
 	ld.Zones = map[string]zoneNames{}
+	ld.ExemplarCities = map[string]string{}
 	for _, loc := range g.chain(tag) {
 		doc, err := g.readJSON(filepath.Join("cldr-dates-full", "main", loc, "timeZoneNames.json"))
 		if err != nil {
@@ -605,6 +631,15 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 		for name, zn := range zones {
 			if _, seen := ld.Zones[name]; !seen {
 				ld.Zones[name] = zn
+			}
+		}
+		// Exemplar cities inherit per zone: the most
+		// specific locale defining a city for a zone wins.
+		cities := map[string]string{}
+		collectExemplarCities(dig(ltz, "zone"), "", cities)
+		for name, city := range cities {
+			if _, seen := ld.ExemplarCities[name]; !seen {
+				ld.ExemplarCities[name] = city
 			}
 		}
 	}
@@ -678,6 +713,8 @@ func collectZones(node map[string]any, path string, out map[string]zoneNames) {
 			LongDst:  str(dig(node, "long"), "daylight"),
 			ShortStd: str(dig(node, "short"), "standard"),
 			ShortDst: str(dig(node, "short"), "daylight"),
+			LongGen:  str(dig(node, "long"), "generic"),
+			ShortGen: str(dig(node, "short"), "generic"),
 		}
 		if zn != (zoneNames{}) {
 			out[path] = zn
@@ -693,6 +730,29 @@ func collectZones(node map[string]any, path string, out map[string]zoneNames) {
 				p = path + "/" + k
 			}
 			collectZones(child, p, out)
+		}
+	}
+}
+
+// collectExemplarCities walks the CLDR zone tree and
+// records exemplarCity values by zone path.
+func collectExemplarCities(node map[string]any, path string, out map[string]string) {
+	if node == nil {
+		return
+	}
+	if city := str(node, "exemplarCity"); city != "" && path != "" {
+		out[path] = city
+	}
+	for k, v := range node {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		if child, ok := v.(map[string]any); ok {
+			p := k
+			if path != "" {
+				p = path + "/" + k
+			}
+			collectExemplarCities(child, p, out)
 		}
 	}
 }
@@ -727,6 +787,8 @@ type Locale struct {
 	Region       string
 	MonthsFormat [3][12]string
 	MonthsStand  [3][12]string
+	QuartersFormat [3][4]string
+	QuartersStand  [3][4]string
 	DaysFormat   [4][7]string
 	DaysStand    [4][7]string
 	ErasAbbr     [2]string
@@ -753,6 +815,10 @@ type Locale struct {
 	MinDays      int
 	Metazones    map[string]MetazoneNames
 	Zones        map[string]ZoneNames
+	// ExemplarCities holds per-zone exemplar city
+	// overrides for this locale; zones absent here use
+	// RootExemplarCities or the ID-derived fallback.
+	ExemplarCities map[string]string
 }
 
 // DayPeriodRule is one CLDR flexible day period rule.
@@ -770,6 +836,7 @@ type DayPeriodRule struct {
 // fields mean CLDR carries no such name.
 type ZoneNames struct {
 	LongStd, LongDst, ShortStd, ShortDst string
+	LongGen, ShortGen                    string
 }
 
 // MetazoneNames holds metazone time zone names.
@@ -785,6 +852,8 @@ type MetazoneNames struct {
 		fmt.Fprintf(&b, "\t\tTag: %s, Language: %s, Script: %s, Region: %s,\n", q(ld.Tag), q(ld.Language), q(ld.Script), q(ld.Region))
 		fmt.Fprintf(&b, "\t\tMonthsFormat: %s,\n", arr3x12(ld.MonthsFormat))
 		fmt.Fprintf(&b, "\t\tMonthsStand: %s,\n", arr3x12(ld.MonthsStand))
+		fmt.Fprintf(&b, "\t\tQuartersFormat: %s,\n", arr3x4(ld.QuartersFormat))
+		fmt.Fprintf(&b, "\t\tQuartersStand: %s,\n", arr3x4(ld.QuartersStand))
 		fmt.Fprintf(&b, "\t\tDaysFormat: %s,\n", arr4x7(ld.DaysFormat))
 		fmt.Fprintf(&b, "\t\tDaysStand: %s,\n", arr4x7(ld.DaysStand))
 		fmt.Fprintf(&b, "\t\tErasAbbr: %s, ErasNames: %s, ErasNarrow: %s,\n", arr2(ld.ErasAbbr), arr2(ld.ErasNames), arr2(ld.ErasNarrow))
@@ -813,9 +882,17 @@ type MetazoneNames struct {
 		b.WriteString("\t\tZones: map[string]ZoneNames{\n")
 		for _, name := range sortedKeys(ld.Zones) {
 			z := ld.Zones[name]
-			fmt.Fprintf(&b, "\t\t\t%s: {%s, %s, %s, %s},\n", q(name), q(z.LongStd), q(z.LongDst), q(z.ShortStd), q(z.ShortDst))
+			fmt.Fprintf(&b, "\t\t\t%s: {%s, %s, %s, %s, %s, %s},\n", q(name), q(z.LongStd), q(z.LongDst), q(z.ShortStd), q(z.ShortDst), q(z.LongGen), q(z.ShortGen))
 		}
-		b.WriteString("\t\t},\n\t},\n")
+		b.WriteString("\t\t},\n")
+		if len(ld.ExemplarCities) > 0 {
+			b.WriteString("\t\tExemplarCities: map[string]string{\n")
+			for _, name := range sortedKeys(ld.ExemplarCities) {
+				fmt.Fprintf(&b, "\t\t\t%s: %s,\n", q(name), q(ld.ExemplarCities[name]))
+			}
+			b.WriteString("\t\t},\n")
+		}
+		b.WriteString("\t},\n")
 	}
 	b.WriteString("}\n")
 	return writeFile(path, b.String())
@@ -835,6 +912,17 @@ func arr3x12(a [3][12]string) string {
 		rows = append(rows, "{"+strings.Join(cells, ", ")+"}")
 	}
 	return "[3][12]string{" + strings.Join(rows, ", ") + "}"
+}
+func arr3x4(a [3][4]string) string {
+	var rows []string
+	for _, r := range a {
+		var cells []string
+		for _, c := range r {
+			cells = append(cells, q(c))
+		}
+		rows = append(rows, "{"+strings.Join(cells, ", ")+"}")
+	}
+	return "[3][4]string{" + strings.Join(rows, ", ") + "}"
 }
 func arr4x7(a [4][7]string) string {
 	var rows []string
@@ -911,6 +999,7 @@ func (g *generator) writeZones(path string) error {
 	// CLDR deprecated zone aliases, and IANA canonical
 	// names that differ from the CLDR key (Asia/Kathmandu
 	// is keyed Asia/Katmandu in CLDR metazone data).
+	aliases := map[string]string{}
 	if doc, err := g.readJSON("cldr-core/supplemental/aliases.json"); err == nil {
 		za := dig(doc, "supplemental", "metadata", "alias", "zoneAlias")
 		var addAliases func(node map[string]any, p string)
@@ -925,6 +1014,7 @@ func (g *generator) writeZones(path string) error {
 					continue
 				}
 				if rep := str(m, "_replacement"); rep != "" {
+					aliases[np] = rep
 					if ps, ok := zones[rep]; ok {
 						if _, seen := zones[np]; !seen {
 							zones[np] = ps
@@ -942,6 +1032,7 @@ func (g *generator) writeZones(path string) error {
 			zones["Asia/Kathmandu"] = ps
 		}
 	}
+	aliases["Asia/Kathmandu"] = "Asia/Katmandu"
 
 	var b strings.Builder
 	fmt.Fprintf(&b, genHeader, cldrVersion)
@@ -965,8 +1056,151 @@ var ZoneMetazones = map[string][]MetazonePeriod{
 		}
 		fmt.Fprintf(&b, "\t%s: {%s},\n", q(z), strings.Join(cells, ", "))
 	}
+	b.WriteString("}\n\n")
+
+	rootCities, err := g.rootExemplarCities()
+	if err != nil {
+		return err
+	}
+	b.WriteString(`// RootExemplarCities maps time zone names to the CLDR
+// root exemplar city, for zones whose exemplar city is
+// not the ID-derived city name. Per-locale overrides
+// live in Locale.ExemplarCities.
+var RootExemplarCities = map[string]string{
+`)
+	for _, z := range sortedKeys(rootCities) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(z), q(rootCities[z]))
+	}
+	b.WriteString("}\n\n")
+
+	shortIDs, err := g.zoneShortIDs()
+	if err != nil {
+		return err
+	}
+	b.WriteString(`// ZoneShortIDs maps time zone names to their BCP 47
+// short time zone IDs (the LDML V count-1 form).
+var ZoneShortIDs = map[string]string{
+`)
+	for _, z := range sortedKeys(shortIDs) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(z), q(shortIDs[z]))
+	}
+	b.WriteString("}\n\n")
+
+	b.WriteString(`// ZoneAliases maps deprecated or alternate time zone
+// names to the CLDR zone name whose data applies.
+var ZoneAliases = map[string]string{
+`)
+	for _, z := range sortedKeys(aliases) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(z), q(aliases[z]))
+	}
 	b.WriteString("}\n")
 	return writeFile(path, b.String())
+}
+
+// rootExemplarCities parses the exemplarCity values of
+// the CLDR root locale from the XML release. The JSON
+// packages do not carry root locale data.
+func (g *generator) rootExemplarCities() (map[string]string, error) {
+	f, err := os.Open(filepath.Join(g.xmlRoot, "main", "root.xml"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	out := map[string]string{}
+	dec := xml.NewDecoder(f)
+	var zoneStack []string
+	var capture *string
+	var text strings.Builder
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "zone":
+				typ := ""
+				for _, a := range t.Attr {
+					if a.Name.Local == "type" {
+						typ = a.Value
+					}
+				}
+				zoneStack = append(zoneStack, typ)
+			case "exemplarCity":
+				alt := false
+				for _, a := range t.Attr {
+					if a.Name.Local == "alt" {
+						alt = true
+					}
+				}
+				if !alt && len(zoneStack) > 0 {
+					zone := zoneStack[len(zoneStack)-1]
+					capture = &zone
+					text.Reset()
+				}
+			}
+		case xml.CharData:
+			if capture != nil {
+				text.Write(t)
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "zone":
+				zoneStack = zoneStack[:len(zoneStack)-1]
+			case "exemplarCity":
+				if capture != nil {
+					out[*capture] = text.String()
+					capture = nil
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// zoneShortIDs parses the BCP 47 tz keyword types from
+// the XML release and maps each alias zone name to its
+// short ID. Deprecated types without aliases are
+// skipped; a type with a preferred replacement keeps
+// its own name for its aliases.
+func (g *generator) zoneShortIDs() (map[string]string, error) {
+	f, err := os.Open(filepath.Join(g.xmlRoot, "bcp47", "timezone.xml"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	out := map[string]string{}
+	dec := xml.NewDecoder(f)
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "type" {
+			continue
+		}
+		var name, alias string
+		for _, a := range se.Attr {
+			switch a.Name.Local {
+			case "name":
+				name = a.Value
+			case "alias":
+				alias = a.Value
+			}
+		}
+		for _, z := range strings.Fields(alias) {
+			out[z] = name
+		}
+	}
+	return out, nil
 }
 
 func parseCLDRTime(s string) int64 {
