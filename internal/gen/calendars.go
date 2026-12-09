@@ -267,7 +267,7 @@ var xmlDayKeys = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 // are 1-based; the slice length is the largest key.
 // Leap-year variants (yeartype="leap") go to leap.
 func extractMonths(cal *xmlNode, context string) (names, leap [3][]string) {
-	ctx := cal.child("months", "").child("monthContext", context).resolve()
+	ctx := cal.child("months", "").resolve().child("monthContext", context).resolve()
 	for wi, w := range xmlWidthKeys3 {
 		width := ctx.child("monthWidth", w).resolve()
 		if width == nil {
@@ -319,13 +319,13 @@ func extractCalendar(cal *xmlNode) *calendarData {
 	cd.MonthsStand, cd.MonthsLeapStand = extractMonths(cal, "stand-alone")
 	// Leap month patterns (Chinese), per context/width.
 	for ci, ctxName := range []string{"format", "stand-alone"} {
-		ctx := cal.child("monthPatterns", "").child("monthPatternContext", ctxName).resolve()
+		ctx := cal.child("monthPatterns", "").resolve().child("monthPatternContext", ctxName).resolve()
 		for wi, w := range xmlWidthKeys3 {
 			width := ctx.child("monthPatternWidth", w).resolve()
 			cd.MonthPatternLeap[ci][wi] = width.child("monthPattern", "leap").textOf()
 		}
 	}
-	quarters := cal.child("quarters", "")
+	quarters := cal.child("quarters", "").resolve()
 	for wi, w := range xmlWidthKeys3 {
 		fq := quarters.child("quarterContext", "format").resolve().child("quarterWidth", w).resolve()
 		sq := quarters.child("quarterContext", "stand-alone").resolve().child("quarterWidth", w).resolve()
@@ -334,7 +334,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 			cd.QuartersStand[wi][qi-1] = sq.child("quarter", strconv.Itoa(qi)).textOf()
 		}
 	}
-	days := cal.child("days", "")
+	days := cal.child("days", "").resolve()
 	for wi, w := range xmlWidthKeys4 {
 		fd := days.child("dayContext", "format").resolve().child("dayWidth", w).resolve()
 		sd := days.child("dayContext", "stand-alone").resolve().child("dayWidth", w).resolve()
@@ -343,7 +343,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 			cd.DaysStand[wi][di] = sd.child("day", dk).textOf()
 		}
 	}
-	eras := cal.child("eras", "")
+	eras := cal.child("eras", "").resolve()
 	eraInto := func(node *xmlNode, dst map[int]string) {
 		node = node.resolve()
 		if node == nil {
@@ -361,7 +361,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 	eraInto(eras.child("eraAbbr", ""), cd.ErasAbbr)
 	eraInto(eras.child("eraNames", ""), cd.ErasNames)
 	eraInto(eras.child("eraNarrow", ""), cd.ErasNarrow)
-	dp := cal.child("dayPeriods", "").child("dayPeriodContext", "format").resolve()
+	dp := cal.child("dayPeriods", "").resolve().child("dayPeriodContext", "format").resolve()
 	for wi, w := range xmlWidthKeys3 {
 		width := dp.child("dayPeriodWidth", w).resolve()
 		cd.DayPeriods[wi][0] = width.child("dayPeriod", "am").textOf()
@@ -371,11 +371,11 @@ func extractCalendar(cal *xmlNode) *calendarData {
 		}
 	}
 	for si, sk := range styleKeys {
-		cd.DateFormats[si] = cal.child("dateFormats", "").child("dateFormatLength", sk).resolve().
+		cd.DateFormats[si] = cal.child("dateFormats", "").resolve().child("dateFormatLength", sk).resolve().
 			child("dateFormat", "").resolve().child("pattern", "").textOf()
-		cd.TimeFormats[si] = cal.child("timeFormats", "").child("timeFormatLength", sk).resolve().
+		cd.TimeFormats[si] = cal.child("timeFormats", "").resolve().child("timeFormatLength", sk).resolve().
 			child("timeFormat", "").resolve().child("pattern", "").textOf()
-		dtl := cal.child("dateTimeFormats", "").child("dateTimeFormatLength", sk).resolve()
+		dtl := cal.child("dateTimeFormats", "").resolve().child("dateTimeFormatLength", sk).resolve()
 		cd.DateTimeFmt[si] = dtl.child("dateTimeFormat", "standard").resolve().child("pattern", "").textOf()
 		cd.AtTimeFmt[si] = dtl.child("dateTimeFormat", "atTime").resolve().child("pattern", "").textOf()
 		if cd.AtTimeFmt[si] == "" {
@@ -383,7 +383,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 		}
 	}
 	// Cyclic year names (Chinese).
-	cyc := cal.child("cyclicNameSets", "").child("cyclicNameSet", "years").resolve().
+	cyc := cal.child("cyclicNameSets", "").resolve().child("cyclicNameSet", "years").resolve().
 		child("cyclicNameContext", "format").resolve()
 	for wi, w := range xmlWidthKeys3 {
 		width := cyc.child("cyclicNameWidth", w).resolve()
@@ -411,7 +411,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 		}
 	}
 	// Skeleton data.
-	avail := cal.child("dateTimeFormats", "").child("availableFormats", "").resolve()
+	avail := cal.child("dateTimeFormats", "").resolve().child("availableFormats", "").resolve()
 	if avail != nil {
 		for _, item := range avail.children {
 			if item.name != "dateFormatItem" {
@@ -427,7 +427,7 @@ func extractCalendar(cal *xmlNode) *calendarData {
 			cd.AvailableFormats[key] = item.textOf()
 		}
 	}
-	app := cal.child("dateTimeFormats", "").child("appendItems", "").resolve()
+	app := cal.child("dateTimeFormats", "").resolve().child("appendItems", "").resolve()
 	if app != nil {
 		for _, item := range app.children {
 			if item.name == "appendItem" {

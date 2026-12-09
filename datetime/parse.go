@@ -61,7 +61,7 @@ func (f *Formatter) ParsePrefix(value string, loc *time.Location) (time.Time, in
 	if loc == nil {
 		loc = time.UTC
 	}
-	p := &parser{f: f, d: f.loc.Data(), input: value, loc: loc}
+	p := &parser{f: f, d: f.loc.Data(), cd: f.cd, cal: f.cal, input: value, loc: loc}
 	return p.run()
 }
 
@@ -97,7 +97,7 @@ func ParseDateTime(loc locale.Locale, dateStyle, timeStyle Style, value string) 
 	if err != nil {
 		return time.Time{}, err
 	}
-	combined := strings.Replace(loc.Data().AtTimeFmt[dateStyle], "{1}", dateF.pattern, 1)
+	combined := strings.Replace(loc.CalendarData().AtTimeFmt[dateStyle], "{1}", dateF.pattern, 1)
 	combined = strings.Replace(combined, "{0}", timeF.pattern, 1)
 	f, err := Compile(loc, combined)
 	if err != nil {
@@ -118,10 +118,19 @@ type pfield struct {
 type parser struct {
 	f     *Formatter
 	d     *cldrdata.Locale
+	cd    *cldrdata.CalendarData
+	cal   *calEngine
 	input string
 	loc   *time.Location
 
 	stamp int
+
+	// monthKind records how the month field was set
+	// (numeric, name, or quarter); Hebrew month
+	// resolution depends on it. monthLeap records a
+	// Chinese leap-month marker.
+	monthKind monthKind
+	monthLeap bool
 
 	era         pfield // 0 = BC, 1 = AD
 	yoe         pfield // year of era (y, U)
@@ -237,7 +246,10 @@ func (p *parser) run() (time.Time, int, error) {
 			pos++
 		}
 	}
-	t := p.resolve()
+	t, ok := p.resolve()
+	if !ok {
+		return time.Time{}, 0, &ParseError{Pos: pos, Reason: "date out of supported range"}
+	}
 	return t, pos, nil
 }
 
@@ -509,6 +521,11 @@ func (p *parser) parseField(part part, count int, obey bool, pos int) (int, *Par
 	start := pos
 	field := part.field
 	if isNumericParseField(field, count) {
+		if (field == 'M' || field == 'L') && p.cal.kind == kindChinese {
+			if np, ok := p.parseChineseNumericMonth(field, count, obey, pos); ok {
+				return np, nil
+			}
+		}
 		v, digits, np, ok := p.parseNumber(pos, obey, count)
 		if !ok {
 			return pos, &ParseError{Pos: start, Reason: "expected number"}
@@ -518,56 +535,65 @@ func (p *parser) parseField(part part, count int, obey bool, pos int) (int, *Par
 	}
 	switch field {
 	case 'G':
-		var arr [2]string
+		if len(p.cd.ErasAbbr) == 0 && len(p.cd.ErasNames) == 0 && len(p.cd.ErasNarrow) == 0 {
+			// Calendars without era names (Chinese)
+			// parse the era as a decimal number.
+			v, _, np, ok := p.parseNumber(pos, false, 0)
+			if !ok {
+				return pos, &ParseError{Pos: start, Reason: "expected era number"}
+			}
+			p.set(&p.era, int64(v))
+			return np, nil
+		}
+		var names map[int]string
 		switch {
 		case count >= 5:
-			arr = p.d.ErasNarrow
+			names = p.cd.ErasNarrow
 		case count == 4:
-			arr = p.d.ErasNames
+			names = p.cd.ErasNames
 		default:
-			arr = p.d.ErasAbbr
+			names = p.cd.ErasAbbr
 		}
-		idx, np, ok := p.matchCandidates(candsOf(arr[:]), pos)
+		c, np, ok := p.matchCandidates(eraCands(names), pos)
 		if !ok {
 			return pos, &ParseError{Pos: start, Reason: "expected era name"}
 		}
-		p.set(&p.era, int64(idx))
+		p.set(&p.era, int64(c.idx))
 		return np, nil
 	case 'M', 'L':
 		if field == 'L' {
 			// Standalone month text fields accept a
 			// leading number first (ICU
 			// PARSE_ALLOW_NUMERIC for L).
+			if p.cal.kind == kindChinese {
+				if np, ok := p.parseChineseNumericMonth(field, count, false, pos); ok {
+					return np, nil
+				}
+			}
 			if v, digits, np, ok := p.parseNumber(pos, false, 0); ok {
 				p.setNumeric(field, count, v, digits)
 				return np, nil
 			}
 		}
-		var cands []cand
-		if field == 'M' {
-			cands = append(cands, candsOf(p.d.MonthsFormat[0][:])...)
-			cands = append(cands, candsOf(p.d.MonthsFormat[1][:])...)
-		} else {
-			cands = append(cands, candsOf(p.d.MonthsStand[0][:])...)
-			cands = append(cands, candsOf(p.d.MonthsStand[1][:])...)
-		}
-		idx, np, ok := p.matchCandidates(cands, pos)
+		c, np, ok := p.matchCandidates(p.monthCandidates(field), pos)
 		if !ok {
 			return pos, &ParseError{Pos: start, Reason: "expected month name"}
 		}
-		p.set(&p.month, int64(idx))
+		p.set(&p.month, int64(c.aux))
+		p.monthKind = monthText
+		p.monthLeap = c.leap
 		return np, nil
 	case 'E':
-		idx, np, ok := p.matchWeekday(p.d.DaysFormat, pos)
+		idx, np, ok := p.matchWeekday(p.cd.DaysFormat, pos)
 		if !ok {
 			return pos, &ParseError{Pos: start, Reason: "expected weekday name"}
 		}
 		p.set(&p.weekday, int64(idx))
 		return np, nil
 	case 'e', 'c':
-		days := p.d.DaysFormat
+		days := p.cd.DaysFormat
 		if field == 'c' {
-			days = p.d.DaysStand
+			days = p.cd.DaysStand
 		}
 		if idx, np, ok := p.matchWeekday(days, pos); ok {
 			p.set(&p.weekday, int64(idx))
@@ -581,13 +607,15 @@ func (p *parser) parseField(part part, count int, obey bool, pos int) (int, *Par
 		p.setNumeric(field, count, v, digits)
 		return np, nil
 	case 'Q', 'q':
-		quarters := p.d.QuartersFormat
+		quarters := p.cd.QuartersFormat
 		if field == 'q' {
-			quarters = p.d.QuartersStand
+			quarters = p.cd.QuartersStand
 		}
 		for _, w := range [3]int{0, 1, 2} {
-			if idx, np, ok := p.matchCandidates(candsOf(quarters[w][:]), pos); ok {
-				p.set(&p.month, int64(idx*3))
+			if c, np, ok := p.matchCandidates(candsOf(quarters[w][:]), pos); ok {
+				p.set(&p.month, int64(c.idx*3))
+				p.monthKind = monthQuarter
+				p.monthLeap = false
 				return np, nil
 			}
 		}
@@ -618,6 +646,13 @@ func (p *parser) parseField(part part, count int, obey bool, pos int) (int, *Par
 		}
 		return pos, &ParseError{Pos: start, Reason: "expected day period name"}
 	case 'U':
+		if p.cal.kind == kindChinese {
+			if c, np, ok := p.matchCandidates(p.cyclicCandidates(), pos); ok {
+				p.set(&p.yoe, int64(c.idx+1))
+				p.yoePivot = false
+				return np, nil
+			}
+		}
 		v, digits, np, ok := p.parseNumber(pos, false, 0)
 		if !ok {
 			return pos, &ParseError{Pos: start, Reason: "expected number"}
@@ -638,21 +673,27 @@ func (p *parser) setNumeric(field byte, count int, v int32, digits int) {
 	switch field {
 	case 'y':
 		p.set(&p.yoe, int64(v))
-		p.yoePivot = count == 2 && digits == 2
+		p.yoePivot = p.cal.pivot && count == 2 && digits == 2
 		p.yoeYY = int64(v)
 	case 'Y':
 		p.set(&p.weekYear, int64(v))
-		p.wyPivot = count == 2 && digits == 2
+		p.wyPivot = p.cal.pivot && count == 2 && digits == 2
 		p.wyYY = int64(v)
 	case 'U':
 		p.set(&p.yoe, int64(v))
 		p.yoePivot = false
-	case 'u', 'r':
+	case 'u':
 		p.set(&p.extYear, int64(v))
+	case 'r':
+		p.set(&p.extYear, int64(p.cal.relatedToExt(int(v))))
 	case 'M', 'L':
 		p.set(&p.month, int64(v)-1)
+		p.monthKind = monthNumeric
+		p.monthLeap = false
 	case 'Q', 'q':
 		p.set(&p.month, (int64(v)-1)*3)
+		p.monthKind = monthQuarter
+		p.monthLeap = false
 	case 'd':
 		p.set(&p.day, int64(v))
 	case 'D':
@@ -664,7 +705,7 @@ func (p *parser) setNumeric(field byte, count int, v int32, digits int) {
 	case 'F':
 		p.set(&p.dowInMonth, int64(v))
 	case 'e', 'c':
-		p.set(&p.weekday, int64(mod7(p.d.FirstDay+int(v)-1)))
+		p.set(&p.weekday, int64(mod7(p.f.firstDay+int(v)-1)))
 	case 'H':
 		p.set(&p.hod, int64(v))
 	case 'k':
@@ -714,40 +755,150 @@ func scaleFraction(v int32, digits int) int32 {
 }
 
 type cand struct {
-	idx int
-	s   string
+	idx  int
+	s    string
+	aux  int  // MONTH value for month candidates
+	leap bool // Chinese leap-month candidate
 }
 
 func candsOf(arr []string) []cand {
 	out := make([]cand, 0, len(arr))
 	for i, s := range arr {
 		if s != "" {
-			out = append(out, cand{i, s})
+			out = append(out, cand{idx: i, s: s})
 		}
 	}
 	return out
+}
+
+// eraCands builds era candidates from an era name map,
+// keyed by era index.
+func eraCands(names map[int]string) []cand {
+	keys := make([]int, 0, len(names))
+	for k := range names {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	out := make([]cand, 0, len(keys))
+	for _, k := range keys {
+		if names[k] != "" {
+			out = append(out, cand{idx: k, s: names[k]})
+		}
+	}
+	return out
+}
+
+// monthCandidates builds month name candidates for the
+// M or L field, mapping each name to its MONTH field
+// value (Hebrew slots, Chinese leap variants).
+func (p *parser) monthCandidates(field byte) []cand {
+	var out []cand
+	add := func(names []string, leapNames []string) {
+		for keyIdx, name := range names {
+			if name == "" {
+				continue
+			}
+			out = append(out, cand{idx: keyIdx, s: name, aux: p.monthValueForKey(keyIdx, false)})
+			if p.cal.kind == kindChinese {
+				pre, suf := splitLeapPattern(p.cd.MonthPatternLeap[0][1])
+				out = append(out, cand{idx: keyIdx, s: pre + name + suf, aux: keyIdx, leap: true})
+			}
+		}
+		for keyIdx, name := range leapNames {
+			if name != "" {
+				out = append(out, cand{idx: keyIdx, s: name, aux: p.monthValueForKey(keyIdx, true)})
+			}
+		}
+	}
+	if field == 'M' {
+		add(p.cd.MonthsFormat[0], p.cd.MonthsLeapFormat[0])
+		add(p.cd.MonthsFormat[1], p.cd.MonthsLeapFormat[1])
+	} else {
+		add(p.cd.MonthsStand[0], p.cd.MonthsLeapStand[0])
+		add(p.cd.MonthsStand[1], p.cd.MonthsLeapStand[1])
+	}
+	return out
+}
+
+// monthValueForKey maps a CLDR month key index to the
+// MONTH field value. leapVariant marks the Hebrew
+// leap-year name variant (Adar II, slot 13).
+func (p *parser) monthValueForKey(keyIdx int, leapVariant bool) int {
+	if p.cal.kind == kindHebrew && leapVariant {
+		return 13
+	}
+	return keyIdx
+}
+
+// cyclicCandidates builds Chinese cyclic year name
+// candidates from all widths.
+func (p *parser) cyclicCandidates() []cand {
+	var out []cand
+	for w := 0; w < 3; w++ {
+		out = append(out, candsOf(p.cd.CyclicYears[w])...)
+	}
+	return out
+}
+
+// parseChineseNumericMonth parses a numeric Chinese
+// month with an optional leap-month pattern ("2bis",
+// "闰2月"). It reports false when no number is present.
+func (p *parser) parseChineseNumericMonth(field byte, count int, obey bool, pos int) (int, bool) {
+	ctx := 0
+	if field == 'L' {
+		ctx = 1
+	}
+	pre, suf := splitLeapPattern(p.cd.MonthPatternLeap[ctx][1])
+	if pre == "" && suf == "" {
+		return pos, false
+	}
+	leap := false
+	np := pos
+	if pre != "" {
+		if m, ok := p.matchFoldPrefix(pre, np); ok {
+			np = m
+			leap = true
+		}
+	}
+	v, digits, np2, ok := p.parseNumber(np, obey, count)
+	if !ok {
+		return pos, false
+	}
+	np = np2
+	if suf != "" {
+		if m, ok := p.matchFoldPrefix(suf, np); ok {
+			np = m
+			leap = true
+		} else if leap {
+			return pos, false
+		}
+	}
+	p.setNumeric(field, count, v, digits)
+	p.monthLeap = leap
+	return np, true
 }
 
 // matchCandidates returns the candidate with the
 // longest case-insensitive prefix match at pos; ties
 // keep the earliest candidate. A candidate ending in
 // a period also matches without the period.
-func (p *parser) matchCandidates(cands []cand, pos int) (int, int, bool) {
-	bestIdx, bestLen, bestPos := -1, -1, pos
+func (p *parser) matchCandidates(cands []cand, pos int) (cand, int, bool) {
+	bestLen, bestPos := -1, pos
+	var best cand
 	for _, c := range cands {
 		n, ok := p.regionMatch(c.s, pos)
 		if !ok {
 			continue
 		}
 		if n > bestLen {
-			bestIdx, bestLen = c.idx, n
+			best, bestLen = c, n
 			bestPos = pos + byteLenRunes(p.input[pos:], n)
 		}
 	}
-	if bestIdx < 0 {
-		return 0, pos, false
+	if bestLen < 0 {
+		return cand{}, pos, false
 	}
-	return bestIdx, bestPos, true
+	return best, bestPos, true
 }
 
 func byteLenRunes(s string, n int) int {
@@ -803,8 +954,8 @@ func foldEq(a, b rune) bool {
 // the first width with a match.
 func (p *parser) matchWeekday(days [4][7]string, pos int) (int, int, bool) {
 	for w := 0; w < 4; w++ {
-		if idx, np, ok := p.matchCandidates(candsOf(days[w][:]), pos); ok {
-			return idx, np, true
+		if c, np, ok := p.matchCandidates(candsOf(days[w][:]), pos); ok {
+			return c.idx, np, true
 		}
 	}
 	return 0, pos, false
@@ -812,8 +963,8 @@ func (p *parser) matchWeekday(days [4][7]string, pos int) (int, int, bool) {
 
 func (p *parser) matchAmPm(pos int) (int, int, bool) {
 	for _, w := range [3]int{1, 2, 0} {
-		if idx, np, ok := p.matchCandidates(candsOf(p.d.DayPeriods[w][:]), pos); ok {
-			return idx, np, true
+		if c, np, ok := p.matchCandidates(candsOf(p.cd.DayPeriods[w][:]), pos); ok {
+			return c.idx, np, true
 		}
 	}
 	return 0, pos, false
@@ -826,13 +977,13 @@ func (p *parser) matchDayPeriod(pos int, periods []int) (int, bool) {
 	for _, w := range [3]int{1, 0, 2} {
 		var cands []cand
 		for _, pi := range periods {
-			if s := p.d.DayPeriodNames[w][pi]; s != "" {
-				cands = append(cands, cand{pi, s})
+			if s := p.cd.DayPeriodNames[w][pi]; s != "" {
+				cands = append(cands, cand{idx: pi, s: s})
 			}
 		}
-		if idx, np, ok := p.matchCandidates(cands, pos); ok {
+		if c, np, ok := p.matchCandidates(cands, pos); ok {
 			p.dayPeriodSet = true
-			p.dayPeriodMid = p.dayPeriodMidpoint(idx)
+			p.dayPeriodMid = p.dayPeriodMidpoint(c.idx)
 			return np, true
 		}
 	}
@@ -1479,47 +1630,60 @@ func weekdayOfDays(days int64) int {
 	return int(mod7(int(days + 4)))
 }
 
-func (p *parser) resolve() time.Time {
+// resolve converts the parsed fields to an instant,
+// following ICU Calendar field-resolution semantics.
+// The second result is false when the resolved date
+// lies outside the supported range of a table calendar.
+func (p *parser) resolve() (time.Time, bool) {
 	p.applyDayPeriod()
 	centuryStart := time.Now().In(p.loc).AddDate(-80, 0, 0)
-	yoeVal, yoeBoundary := p.pivotYear(p.yoe, p.yoePivot, p.yoeYY, centuryStart)
-	wyVal, wyBoundary := p.pivotYear(p.weekYear, p.wyPivot, p.wyYY, centuryStart)
-	t, instant := p.resolveWithYears(yoeVal, wyVal)
-	if (yoeBoundary || wyBoundary) && instant < centuryStart.UnixMilli() {
-		t, _ = p.resolveWithYears(yoeVal+100, wyVal+100)
+	csJDN := jdnOfTime(centuryStart)
+	nowJDN := jdnOfTime(time.Now().In(p.loc))
+	startYear := int64(p.cal.fieldsFromJDN(csJDN).year)
+	yoeVal, yoeBoundary := p.pivotYear(p.yoe, p.yoePivot, p.yoeYY, startYear)
+	wyVal, wyBoundary := p.pivotYear(p.weekYear, p.wyPivot, p.wyYY, startYear)
+	t, instant, ok := p.resolveWithYears(yoeVal, wyVal, nowJDN)
+	if ok && (yoeBoundary || wyBoundary) && instant < centuryStart.UnixMilli() {
+		if t2, _, ok2 := p.resolveWithYears(yoeVal+100, wyVal+100, nowJDN); ok2 {
+			return t2, true
+		}
 	}
-	return t
+	return t, ok
 }
 
-func (p *parser) pivotYear(f pfield, pivot bool, yy int64, centuryStart time.Time) (int64, bool) {
+// pivotYear applies the two-digit-year pivot in
+// YEAR-field space: the window is the 100 years
+// starting at startYear (the YEAR field 80 years ago).
+func (p *parser) pivotYear(f pfield, pivot bool, yy int64, startYear int64) (int64, bool) {
 	if !f.set {
-		return 1970, false
+		return 0, false
 	}
 	if !pivot {
 		return f.v, false
 	}
-	csYear := int64(centuryStart.Year())
-	y := (csYear/100)*100 + yy
-	if yy < csYear%100 {
+	y := floorDiv(startYear, 100)*100 + yy
+	if y < startYear {
 		y += 100
 	}
-	return y, yy == csYear%100
+	return y, yy == floorMod(startYear, 100)
 }
 
-func (p *parser) resolveWithYears(yoeVal, wyVal int64) (time.Time, int64) {
-	// Astronomical year.
-	var astro int64
+func (p *parser) resolveWithYears(yoeVal, wyVal int64, nowJDN int64) (time.Time, int64, bool) {
+	var ext int64
+	eraUsed := -1
 	if p.extYear.set && p.extYear.stamp >= p.yoe.stamp {
-		astro = p.extYear.v
+		ext = p.extYear.v
 	} else if p.yoe.set {
-		astro = yoeVal
-		if p.era.set && p.era.v == 0 {
-			astro = 1 - yoeVal
+		era := p.cal.defaultEra(nowJDN)
+		if p.era.set {
+			era = int(p.era.v)
 		}
+		eraUsed = era
+		ext = int64(p.cal.extFromEraYoe(era, int(yoeVal)))
 	} else {
-		astro = 1970
+		ext = int64(p.cal.defaultExtYear())
 	}
-	wy := astro
+	wy := ext
 	if p.weekYear.set {
 		wy = wyVal
 	} else if !p.yoe.set && !p.extYear.set {
@@ -1527,13 +1691,21 @@ func (p *parser) resolveWithYears(yoeVal, wyVal int64) (time.Time, int64) {
 		// resolution uses week year 0.
 		wy = 0
 	}
-	days := p.resolveDays(astro, wy)
+	jdn := p.resolveJDN(ext, wy, eraUsed, yoeVal)
+	if !p.cal.inRange(jdn) {
+		return time.Time{}, 0, false
+	}
 	timeMs := p.resolveTimeMs()
-	localMs := days*86400000 + timeMs
-	return p.localToTime(localMs)
+	localMs := (jdn-jdnEpoch)*86400000 + timeMs
+	t, instant := p.localToTime(localMs)
+	return t, instant, true
 }
 
-func (p *parser) resolveDays(astro, wy int64) int64 {
+// resolveJDN resolves the date fields to a Julian day
+// number under ICU stamp precedence: Julian day, then
+// day-of-year, then week-of-year, then week-of-month /
+// day-of-week-in-month, then month and day.
+func (p *parser) resolveJDN(ext, wy int64, eraUsed int, yoeVal int64) int64 {
 	fwStamp := p.weekOfMonth.stamp
 	if p.dowInMonth.stamp > fwStamp {
 		fwStamp = p.dowInMonth.stamp
@@ -1541,85 +1713,100 @@ func (p *parser) resolveDays(astro, wy int64) int64 {
 	if p.julianDay.set && p.julianDay.stamp >= p.day.stamp &&
 		p.julianDay.stamp >= p.dayOfYear.stamp && p.julianDay.stamp >= p.weekOfYear.stamp &&
 		p.julianDay.stamp >= fwStamp && p.julianDay.stamp >= p.month.stamp {
-		return p.julianDay.v - 2440588
+		return p.julianDay.v
 	}
 	if p.dayOfYear.set && p.dayOfYear.stamp >= p.day.stamp &&
 		p.dayOfYear.stamp >= p.weekOfYear.stamp && p.dayOfYear.stamp >= fwStamp {
-		return daysFromCivil(astro, 1, 1) + p.dayOfYear.v - 1
+		return p.cal.yearStartJDN(int(ext)) + p.dayOfYear.v - 1
 	}
 	if p.weekOfYear.set && p.weekOfYear.stamp >= p.dayOfYear.stamp &&
 		p.weekOfYear.stamp >= fwStamp &&
 		(!p.day.set || (p.weekOfYear.stamp > p.day.stamp && p.weekday.set)) {
-		return p.weekPathDays(wy)
+		return p.weekPathJDN(wy)
 	}
+	monthVal, dayVal := p.monthDayDefaults(eraUsed, yoeVal)
+	_, monthStart, slotStart, anomaly := p.cal.resolveMonth(int(ext), monthVal, p.monthKind, p.monthLeap)
 	if (p.dowInMonth.set || p.weekOfMonth.set) && fwStamp >= p.day.stamp {
-		return p.monthWeekDays(astro)
+		return p.monthWeekJDN(monthStart, slotStart, anomaly)
 	}
 	if p.day.set {
-		return p.monthDayDays(astro)
+		return monthStart + dayVal - 1
 	}
 	if p.weekday.set {
-		return p.monthWeekDays(astro)
+		return monthStart + int64(mod7(p.weekdayOrFirst()-weekdayOfJDN(monthStart)))
 	}
-	return p.monthDayDays(astro)
+	return monthStart + dayVal - 1
 }
 
-func (p *parser) normalizedMonth(astro int64) (int64, int64) {
-	m := int64(0)
+// monthDayDefaults returns the MONTH and DAY_OF_MONTH
+// values for month-based resolution, applying the
+// Japanese era-start defaults: in the first year of an
+// era, an unset month defaults to the era's start
+// month, and an unset day in that month defaults to
+// the era's start day.
+func (p *parser) monthDayDefaults(eraUsed int, yoeVal int64) (int64, int64) {
+	monthVal := int64(0)
 	if p.month.set {
-		m = p.month.v
+		monthVal = p.month.v
 	}
-	total := astro*12 + m
-	y := floorDiv(total, 12)
-	return y, total - y*12 // 0-based month
-}
-
-func (p *parser) monthDayDays(astro int64) int64 {
-	y, m := p.normalizedMonth(astro)
-	day := int64(1)
+	dayVal := int64(1)
 	if p.day.set {
-		day = p.day.v
+		dayVal = p.day.v
 	}
-	return daysFromCivil(y, m+1, 1) + day - 1
+	if p.cal.kind == kindJapanese && p.yoe.set && yoeVal == 1 && eraUsed >= 232 {
+		for _, es := range japaneseEraStarts {
+			if es.era != eraUsed {
+				continue
+			}
+			if !p.month.set {
+				monthVal = int64(es.month - 1)
+			}
+			if !p.day.set && monthVal == int64(es.month-1) {
+				dayVal = int64(es.day)
+			}
+		}
+	}
+	return monthVal, dayVal
 }
 
 func (p *parser) weekdayOrFirst() int {
 	if p.weekday.set {
 		return int(p.weekday.v)
 	}
-	return p.d.FirstDay
+	return p.f.firstDay
 }
 
-func (p *parser) monthWeekDays(astro int64) int64 {
-	y, m := p.normalizedMonth(astro)
-	first := daysFromCivil(y, m+1, 1)
+func (p *parser) monthWeekJDN(monthStart, slotStart int64, anomaly bool) int64 {
 	wd := p.weekdayOrFirst()
+	dowLocal := int64(mod7(wd - p.f.firstDay))
+	if anomaly {
+		// Hebrew numeric months from Adar I onward
+		// resolve week-of-month and day-of-week-in-
+		// month against the slot-model month start
+		// with the week term dropped, matching ICU.
+		offset := int64(mod7(weekdayOfJDN(slotStart) - p.f.firstDay))
+		return slotStart + dowLocal - offset
+	}
 	if p.dowInMonth.set && p.dowInMonth.stamp >= p.weekOfMonth.stamp {
-		return first + int64(mod7(wd-weekdayOfDays(first))) + (p.dowInMonth.v-1)*7
+		return monthStart + int64(mod7(wd-weekdayOfJDN(monthStart))) + (p.dowInMonth.v-1)*7
 	}
 	if !p.weekOfMonth.set {
 		// A weekday alone resolves as the first such
 		// weekday of the month.
-		return first + int64(mod7(wd-weekdayOfDays(first)))
+		return monthStart + int64(mod7(wd-weekdayOfJDN(monthStart)))
 	}
-	wom := p.weekOfMonth.v
-	offset := mod7(weekdayOfDays(first) - p.d.FirstDay)
-	start := first - int64(offset)
-	if 7-offset < p.d.MinDays {
+	offset := int64(mod7(weekdayOfJDN(monthStart) - p.f.firstDay))
+	start := monthStart - offset
+	if 7-offset < int64(p.f.minDays) {
 		start += 7
 	}
-	return start + (wom-1)*7 + int64(mod7(wd-p.d.FirstDay))
+	return start + (p.weekOfMonth.v-1)*7 + dowLocal
 }
 
-func (p *parser) weekPathDays(wy int64) int64 {
-	jan1 := daysFromCivil(wy, 1, 1)
-	offset := mod7(weekdayOfDays(jan1) - p.d.FirstDay)
-	start := jan1 - int64(offset)
-	if 7-offset < p.d.MinDays {
-		start += 7
-	}
+func (p *parser) weekPathJDN(wy int64) int64 {
+	start := startOfWeekYearJDN(p.cal, int(wy), p.f.firstDay, p.f.minDays)
 	wd := p.weekdayOrFirst()
-	return start + (p.weekOfYear.v-1)*7 + int64(mod7(wd-p.d.FirstDay))
+	return start + (p.weekOfYear.v-1)*7 + int64(mod7(wd-p.f.firstDay))
 }
 
 func (p *parser) resolveTimeMs() int64 {
