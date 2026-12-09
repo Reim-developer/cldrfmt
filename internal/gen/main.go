@@ -51,13 +51,14 @@ var supportedLocales = []string{
 func main() {
 	cldrDir := flag.String("cldr", "", "path to extracted CLDR JSON release root")
 	xmlDir := flag.String("xml", "", "path to extracted CLDR common XML directory")
+	refZones := flag.String("refzones", "internal/gen/referencezones.json", "path to metazone reference zone table")
 	outDir := flag.String("out", "internal/cldrdata", "output directory")
 	flag.Parse()
 	if *cldrDir == "" || *xmlDir == "" {
 		fmt.Fprintln(os.Stderr, "gen: -cldr and -xml are required")
 		os.Exit(2)
 	}
-	g := &generator{root: *cldrDir, xmlRoot: *xmlDir}
+	g := &generator{root: *cldrDir, xmlRoot: *xmlDir, refZonesPath: *refZones}
 	if err := g.loadSupplemental(); err != nil {
 		fatal(err)
 	}
@@ -104,6 +105,7 @@ func fatal(err error) {
 type generator struct {
 	root          string
 	xmlRoot       string
+	refZonesPath  string
 	parents       map[string]string
 	likelySubtags map[string]string
 	weekFirstDay  map[string]string
@@ -374,20 +376,20 @@ type dayPeriodRule struct {
 }
 
 type localeData struct {
-	Tag          string
-	Language     string
-	Script       string
-	Region       string
-	MonthsFormat [3][12]string // wide, abbreviated, narrow
-	MonthsStand  [3][12]string
+	Tag            string
+	Language       string
+	Script         string
+	Region         string
+	MonthsFormat   [3][12]string // wide, abbreviated, narrow
+	MonthsStand    [3][12]string
 	QuartersFormat [3][4]string // wide, abbreviated, narrow
 	QuartersStand  [3][4]string
-	DaysFormat   [4][7]string // wide, abbreviated, short, narrow; Sunday first
-	DaysStand    [4][7]string
-	ErasAbbr     [2]string
-	ErasNames    [2]string
-	ErasNarrow   [2]string
-	DayPeriods   [3][2]string // wide, abbreviated, narrow; am, pm
+	DaysFormat     [4][7]string // wide, abbreviated, short, narrow; Sunday first
+	DaysStand      [4][7]string
+	ErasAbbr       [2]string
+	ErasNames      [2]string
+	ErasNarrow     [2]string
+	DayPeriods     [3][2]string // wide, abbreviated, narrow; am, pm
 	// DayPeriodNames holds flexible day period names by
 	// width (wide, abbreviated, narrow) and period index:
 	// 0=am, 1=pm, 2=midnight, 3=noon, 4=morning1,
@@ -402,6 +404,11 @@ type localeData struct {
 	HourFormat     string
 	GmtFormat      string
 	GmtZero        string
+	RegionFormat   string
+	FallbackFormat string
+	// TerritoryNames maps ISO 3166 country codes to
+	// their display names in this locale.
+	TerritoryNames map[string]string
 	Digits         string
 	MinusSign      string
 	FirstDay       int // 0 = Sunday
@@ -587,6 +594,15 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 	if ld.GmtZero == "" {
 		ld.GmtZero = "GMT"
 	}
+	ld.RegionFormat = str(tzn, "regionFormat")
+	if ld.RegionFormat == "" {
+		ld.RegionFormat = "{0} Time"
+	}
+	ld.FallbackFormat = str(tzn, "fallbackFormat")
+	if ld.FallbackFormat == "" {
+		ld.FallbackFormat = "{1} ({0})"
+	}
+	ld.TerritoryNames = g.territoryNames(tag)
 	// Metazone and zone names inherit as a unit: the most
 	// specific locale defining a metazone (or zone) provides
 	// all of its names, and less specific locales do not
@@ -809,6 +825,14 @@ type Locale struct {
 	HourFormat   string
 	GmtFormat    string
 	GmtZero      string
+	// RegionFormat is the CLDR location format pattern
+	// ("{0} Time" in English); FallbackFormat combines
+	// a zone name with a location ("{1} ({0})").
+	RegionFormat   string
+	FallbackFormat string
+	// TerritoryNames maps ISO 3166 country codes to
+	// their display names in this locale.
+	TerritoryNames map[string]string
 	Digits       string
 	MinusSign    string
 	FirstDay     int
@@ -872,6 +896,12 @@ type MetazoneNames struct {
 		fmt.Fprintf(&b, "\t\tDateTimeFmt: %s,\n", arr4(ld.DateTimeFmt))
 		fmt.Fprintf(&b, "\t\tAtTimeFmt: %s,\n", arr4(ld.AtTimeFmt))
 		fmt.Fprintf(&b, "\t\tHourFormat: %s, GmtFormat: %s, GmtZero: %s,\n", q(ld.HourFormat), q(ld.GmtFormat), q(ld.GmtZero))
+		fmt.Fprintf(&b, "\t\tRegionFormat: %s, FallbackFormat: %s,\n", q(ld.RegionFormat), q(ld.FallbackFormat))
+		b.WriteString("\t\tTerritoryNames: map[string]string{\n")
+		for _, c := range sortedKeys(ld.TerritoryNames) {
+			fmt.Fprintf(&b, "\t\t\t%s: %s,\n", q(c), q(ld.TerritoryNames[c]))
+		}
+		b.WriteString("\t\t},\n")
 		fmt.Fprintf(&b, "\t\tDigits: %s, MinusSign: %s, FirstDay: %d, MinDays: %d,\n", q(ld.Digits), q(ld.MinusSign), ld.FirstDay, ld.MinDays)
 		b.WriteString("\t\tMetazones: map[string]MetazoneNames{\n")
 		for _, name := range sortedKeys(ld.Metazones) {
@@ -955,9 +985,15 @@ func sortedKeys[V any](m map[string]V) []string {
 // writeZones emits the zone-to-metazone mapping.
 func (g *generator) writeZones(path string) error {
 	type period struct {
-		mzone string
-		from  int64 // unix seconds, valid if hasFrom
-		to    int64
+		mzone     string
+		from      int64 // unix seconds
+		to        int64
+		stdOffset int // seconds east of UTC
+		dstOffset int
+		// offsetsKnown reports whether CLDR carries
+		// explicit standard/daylight offsets for the
+		// period.
+		offsetsKnown bool
 	}
 	zones := map[string][]period{}
 	var walk func(node map[string]any, p string)
@@ -985,6 +1021,14 @@ func (g *generator) writeZones(path string) error {
 					if t := str(um, "_to"); t != "" {
 						pr.to = parseCLDRTime(t)
 					}
+					if s := str(um, "_stdOffset"); s != "" {
+						pr.stdOffset = parseGMTOffset(s)
+						pr.offsetsKnown = true
+					}
+					pr.dstOffset = pr.stdOffset
+					if d := str(um, "_dstOffset"); d != "" {
+						pr.dstOffset = parseGMTOffset(d)
+					}
 					ps = append(ps, pr)
 				}
 				sort.Slice(ps, func(i, j int) bool { return ps[i].from < ps[j].from })
@@ -993,6 +1037,22 @@ func (g *generator) writeZones(path string) error {
 		}
 	}
 	walk(g.metazoneInfo, "")
+
+	// The keys collected so far are the CLDR canonical
+	// zone set. Canonical zone resolution (used for
+	// exemplar cities and zone name lookups) maps
+	// alternate zone names onto this set: BCP 47 type
+	// groups first, then CLDR zone aliases. POSIX
+	// zones and SystemV zones are canonical in their
+	// own right and are never alias-resolved.
+	canonicalSet := map[string]bool{}
+	for z := range zones {
+		canonicalSet[z] = true
+	}
+	shortIDs, bcp47Groups, bcp47Regions, err := g.zoneShortIDs()
+	if err != nil {
+		return err
+	}
 
 	// Add alias entries so that zone names used by Go's
 	// time package resolve to CLDR metazone mappings:
@@ -1015,7 +1075,13 @@ func (g *generator) writeZones(path string) error {
 				}
 				if rep := str(m, "_replacement"); rep != "" {
 					aliases[np] = rep
-					if ps, ok := zones[rep]; ok {
+					// POSIX and SystemV zones carry no CLDR
+					// metazone mapping in ICU: their specific
+					// and generic names fall back to the
+					// localized GMT format, so no period entry
+					// is emitted for them.
+					posix := np == "EST5EDT" || np == "CST6CDT" || np == "MST7MDT" || np == "PST8PDT"
+					if ps, ok := zones[rep]; ok && !posix && !strings.HasPrefix(np, "SystemV/") {
 						if _, seen := zones[np]; !seen {
 							zones[np] = ps
 						}
@@ -1039,10 +1105,18 @@ func (g *generator) writeZones(path string) error {
 	b.WriteString("package cldrdata\n\n")
 	b.WriteString(`// MetazonePeriod records that a time zone used a
 // metazone during [From, To) in Unix seconds (UTC).
+// StdOffset and DstOffset are the period's standard
+// and daylight UTC offsets in seconds; they are equal
+// when the period has no daylight saving.
+// OffsetsKnown reports whether CLDR carries explicit
+// offsets for the period.
 type MetazonePeriod struct {
-	Metazone string
-	From     int64
-	To       int64
+	Metazone     string
+	From         int64
+	To           int64
+	StdOffset    int
+	DstOffset    int
+	OffsetsKnown bool
 }
 
 // ZoneMetazones maps IANA time zone names to their
@@ -1052,7 +1126,7 @@ var ZoneMetazones = map[string][]MetazonePeriod{
 	for _, z := range sortedKeys(zones) {
 		var cells []string
 		for _, p := range zones[z] {
-			cells = append(cells, fmt.Sprintf("{%s, %d, %d}", q(p.mzone), p.from, p.to))
+			cells = append(cells, fmt.Sprintf("{%s, %d, %d, %d, %d, %t}", q(p.mzone), p.from, p.to, p.stdOffset, p.dstOffset, p.offsetsKnown))
 		}
 		fmt.Fprintf(&b, "\t%s: {%s},\n", q(z), strings.Join(cells, ", "))
 	}
@@ -1073,10 +1147,6 @@ var RootExemplarCities = map[string]string{
 	}
 	b.WriteString("}\n\n")
 
-	shortIDs, err := g.zoneShortIDs()
-	if err != nil {
-		return err
-	}
 	b.WriteString(`// ZoneShortIDs maps time zone names to their BCP 47
 // short time zone IDs (the LDML V count-1 form).
 var ZoneShortIDs = map[string]string{
@@ -1093,8 +1163,211 @@ var ZoneAliases = map[string]string{
 	for _, z := range sortedKeys(aliases) {
 		fmt.Fprintf(&b, "\t%s: %s,\n", q(z), q(aliases[z]))
 	}
+	b.WriteString("}\n\n")
+
+	// Canonical zone resolution: identity for canonical
+	// zones, POSIX zones, and SystemV zones; BCP 47
+	// group membership next; CLDR aliases last.
+	posixZones := map[string]bool{"EST5EDT": true, "CST6CDT": true, "MST7MDT": true, "PST8PDT": true}
+	var canonicalOf func(z string, seen map[string]bool) string
+	canonicalOf = func(z string, seen map[string]bool) string {
+		if canonicalSet[z] || posixZones[z] || strings.HasPrefix(z, "SystemV/") {
+			return z
+		}
+		for _, m := range bcp47Groups[z] {
+			if canonicalSet[m] {
+				return m
+			}
+		}
+		if rep, ok := aliases[z]; ok && !seen[z] {
+			seen[z] = true
+			return canonicalOf(rep, seen)
+		}
+		return z
+	}
+	candidates := map[string]bool{}
+	for z := range aliases {
+		candidates[z] = true
+	}
+	for z := range bcp47Groups {
+		candidates[z] = true
+	}
+	for z := range shortIDs {
+		candidates[z] = true
+	}
+	b.WriteString(`// ZoneCanonical maps alternate time zone names to
+// the CLDR canonical zone name. Names absent from
+// this map are their own canonical form.
+var ZoneCanonical = map[string]string{
+`)
+	for _, z := range sortedKeys(candidates) {
+		if c := canonicalOf(z, map[string]bool{}); c != z {
+			fmt.Fprintf(&b, "\t%s: %s,\n", q(z), q(c))
+		}
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(`// CanonicalZones is the CLDR canonical zone set:
+// zones carrying metazone mappings in CLDR data.
+var CanonicalZones = map[string]bool{
+`)
+	for _, z := range sortedKeys(canonicalSet) {
+		fmt.Fprintf(&b, "\t%s: true,\n", q(z))
+	}
+	b.WriteString("}\n\n")
+
+	// Zone countries: BCP 47 region attribute where
+	// present, else the country code prefix of the
+	// BCP 47 short ID. The three short IDs gazastrp,
+	// hebron, and jeruslm do not carry their country
+	// code as a prefix.
+	countries := map[string]string{}
+	for z := range canonicalSet {
+		if r, ok := bcp47Regions[z]; ok {
+			countries[z] = r
+			continue
+		}
+		sid := shortIDs[z]
+		switch sid {
+		case "gazastrp", "hebron":
+			countries[z] = "PS"
+		case "jeruslm":
+			countries[z] = "IL"
+		case "", "utc", "gmt", "unk":
+		default:
+			if len(sid) >= 2 && sid[0] >= 'a' && sid[0] <= 'z' && sid[1] >= 'a' && sid[1] <= 'z' &&
+				!(len(sid) >= 4 && sid[2] >= 'a' && sid[2] <= 'z' && sid[3] >= '0' && sid[3] <= '9') {
+				countries[z] = strings.ToUpper(sid[:2])
+			}
+		}
+	}
+	b.WriteString(`// ZoneCountries maps canonical zone names to their
+// ISO 3166 country codes. Zones without a country
+// (such as Etc/GMT) are absent.
+var ZoneCountries = map[string]string{
+`)
+	for _, z := range sortedKeys(countries) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(z), q(countries[z]))
+	}
+	b.WriteString("}\n\n")
+
+	pzDoc, err := g.readJSON("cldr-core/supplemental/primaryZones.json")
+	if err != nil {
+		return err
+	}
+	primaryZones := map[string]string{}
+	for c, v := range dig(pzDoc, "supplemental", "primaryZones") {
+		if s, ok := v.(string); ok {
+			primaryZones[c] = s
+		}
+	}
+	b.WriteString(`// PrimaryZones maps country codes to their CLDR
+// primary zone, for countries where CLDR designates
+// one. A country with a single canonical zone treats
+// that zone as primary without an entry here.
+var PrimaryZones = map[string]string{
+`)
+	for _, c := range sortedKeys(primaryZones) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(c), q(primaryZones[c]))
+	}
+	b.WriteString("}\n\n")
+
+	// Metazone reference zones are tzdata facts that
+	// CLDR does not publish; the table is probed from
+	// ICU4J TimeZoneNames.getReferenceZoneID (see
+	// referencezones.json).
+	refData, err := os.ReadFile(g.refZonesPath)
+	if err != nil {
+		return err
+	}
+	var refTable struct {
+		World    map[string]string `json:"world"`
+		ByRegion map[string]string `json:"byRegion"`
+	}
+	if err := json.Unmarshal(refData, &refTable); err != nil {
+		return err
+	}
+	b.WriteString(`// ReferenceZonesWorld maps metazone IDs to their
+// world (region 001) reference zones.
+var ReferenceZonesWorld = map[string]string{
+`)
+	for _, mz := range sortedKeys(refTable.World) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(mz), q(refTable.World[mz]))
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(`// ReferenceZonesByRegion maps "metazone|region"
+// keys to reference zones that differ from the world
+// reference zone for the metazone.
+var ReferenceZonesByRegion = map[string]string{
+`)
+	for _, k := range sortedKeys(refTable.ByRegion) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(k), q(refTable.ByRegion[k]))
+	}
 	b.WriteString("}\n")
 	return writeFile(path, b.String())
+}
+
+// territoryNames resolves ISO 3166 territory display
+// names for the locale from the XML release, walking
+// the inheritance chain most specific first and
+// falling back to English names.
+func (g *generator) territoryNames(tag string) map[string]string {
+	out := map[string]string{}
+	collect := func(loc string) {
+		name := strings.ReplaceAll(loc, "-", "_") + ".xml"
+		f, err := os.Open(filepath.Join(g.xmlRoot, "main", name))
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		dec := xml.NewDecoder(f)
+		var capture string
+		var text strings.Builder
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				return
+			}
+			switch t := tok.(type) {
+			case xml.StartElement:
+				if t.Name.Local == "territory" {
+					typ, alt := "", false
+					for _, a := range t.Attr {
+						switch a.Name.Local {
+						case "type":
+							typ = a.Value
+						case "alt":
+							alt = true
+						}
+					}
+					if !alt && typ != "" {
+						if v, seen := out[typ]; !seen || v == "" {
+							capture = typ
+							text.Reset()
+						}
+					}
+				}
+			case xml.CharData:
+				if capture != "" {
+					text.Write(t)
+				}
+			case xml.EndElement:
+				if t.Name.Local == "territory" && capture != "" {
+					// Empty territory elements mark
+					// inheritance; only a non-empty name
+					// resolves the territory.
+					if s := text.String(); s != "" {
+						out[capture] = s
+					}
+					capture = ""
+				}
+			}
+		}
+	}
+	for _, loc := range g.chain(tag) {
+		collect(loc)
+	}
+	collect("en")
+	return out
 }
 
 // rootExemplarCities parses the exemplarCity values of
@@ -1164,16 +1437,20 @@ func (g *generator) rootExemplarCities() (map[string]string, error) {
 
 // zoneShortIDs parses the BCP 47 tz keyword types from
 // the XML release and maps each alias zone name to its
-// short ID. Deprecated types without aliases are
-// skipped; a type with a preferred replacement keeps
-// its own name for its aliases.
-func (g *generator) zoneShortIDs() (map[string]string, error) {
+// short ID. It also returns, per zone name, the alias
+// list of its BCP 47 type (the type's zone group).
+// Deprecated types without aliases are skipped; a type
+// with a preferred replacement keeps its own name for
+// its aliases.
+func (g *generator) zoneShortIDs() (map[string]string, map[string][]string, map[string]string, error) {
 	f, err := os.Open(filepath.Join(g.xmlRoot, "bcp47", "timezone.xml"))
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer f.Close()
 	out := map[string]string{}
+	groups := map[string][]string{}
+	regions := map[string]string{}
 	dec := xml.NewDecoder(f)
 	for {
 		tok, err := dec.Token()
@@ -1181,26 +1458,33 @@ func (g *generator) zoneShortIDs() (map[string]string, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		se, ok := tok.(xml.StartElement)
 		if !ok || se.Name.Local != "type" {
 			continue
 		}
-		var name, alias string
+		var name, alias, region string
 		for _, a := range se.Attr {
 			switch a.Name.Local {
 			case "name":
 				name = a.Value
 			case "alias":
 				alias = a.Value
+			case "region":
+				region = a.Value
 			}
 		}
-		for _, z := range strings.Fields(alias) {
+		members := strings.Fields(alias)
+		for _, z := range members {
 			out[z] = name
+			groups[z] = members
+			if region != "" {
+				regions[z] = region
+			}
 		}
 	}
-	return out, nil
+	return out, groups, regions, nil
 }
 
 func parseCLDRTime(s string) int64 {
@@ -1210,6 +1494,26 @@ func parseCLDRTime(s string) int64 {
 		}
 	}
 	return 0
+}
+
+// parseGMTOffset parses a CLDR metazone offset such as
+// "+05:45" or "-04" into seconds east of UTC.
+func parseGMTOffset(s string) int {
+	if s == "" {
+		return 0
+	}
+	sign := 1
+	if s[0] == '-' {
+		sign = -1
+	}
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "+"), "-")
+	parts := strings.Split(s, ":")
+	h, _ := strconv.Atoi(parts[0])
+	m := 0
+	if len(parts) > 1 {
+		m, _ = strconv.Atoi(parts[1])
+	}
+	return sign * (h*3600 + m*60)
 }
 
 // writeLocales emits the likely-subtag subset needed to
