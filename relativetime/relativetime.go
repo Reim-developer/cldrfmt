@@ -356,12 +356,12 @@ func (f *Formatter) WeekdayDisplayName(wd Weekday) (string, error) {
 	return f.weekdayName(wd), nil
 }
 
-// weekdayName returns the format-form weekday name at
+// weekdayName returns the stand-alone weekday name at
 // the Formatter's style width: wide for Long, short
 // for Short, narrow for Narrow. The Short style uses
 // the CLDR short day width (for example "Su"), not the
 // abbreviated width ("Sun"), matching ICU plain
-// weekday forms.
+// weekday forms, which use stand-alone day names.
 func (f *Formatter) weekdayName(wd Weekday) string {
 	width := 0
 	switch f.style {
@@ -370,7 +370,7 @@ func (f *Formatter) weekdayName(wd Weekday) string {
 	case Narrow:
 		width = 3
 	}
-	return f.loc.Data().DaysFormat[width][wd]
+	return f.loc.Data().DaysStand[width][wd]
 }
 
 // weekdayForm returns the CLDR relative weekday form
