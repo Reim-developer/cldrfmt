@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Reim-developer/cldrfmt/internal/cldrdata"
@@ -179,18 +180,47 @@ func isoHandler(utcZ bool) fieldHandler {
 
 func handleExtendedYear(c *formatContext, count int) {
 	// Extended year u and related year r render the
-	// proleptic Gregorian year number; negative years
+	// proleptic Gregorian year number. Unlike the year
+	// of era, a two-digit count does not truncate:
+	// uu renders year 999 as "999". Negative years
 	// carry the locale minus sign.
 	if c.year < 0 {
 		c.write(c.f.minusSign())
-		c.writeNumber(-c.year, count, true)
+		c.writeNumber(-c.year, count, false)
 		return
 	}
-	c.writeNumber(c.year, count, true)
+	c.writeNumber(c.year, count, false)
 }
 
-func handleQuarter(c *formatContext, count int) {
-	c.writeNumber((int(c.month)-1)/3+1, count, false)
+// handleCyclicYear renders the U field. Cyclic year
+// names belong to calendars with cyclic years (such as
+// the Chinese calendar); for the Gregorian calendar the
+// field renders the year of era numerically, with the
+// two-digit truncation of the y field.
+func handleCyclicYear(c *formatContext, count int) {
+	c.writeNumber(c.yearOfEra, count, true)
+}
+
+func quarterHandler(standalone bool) fieldHandler {
+	return func(c *formatContext, count int) {
+		q := (int(c.month)-1)/3 + 1
+		if count <= 2 {
+			c.writeNumber(q, count, false)
+			return
+		}
+		names := c.d.QuartersFormat
+		if standalone {
+			names = c.d.QuartersStand
+		}
+		width := 0 // wide
+		switch {
+		case count == 3:
+			width = 1 // abbreviated
+		case count >= 5:
+			width = 2 // narrow
+		}
+		c.write(names[width][q-1])
+	}
 }
 
 func handleWeekOfYear(c *formatContext, count int) {
@@ -219,7 +249,17 @@ func handleZoneGMT(c *formatContext, count int) {
 }
 
 func handleZoneGeneric(c *formatContext, count int) {
-	c.write(c.f.zoneGenericName(c.t, count >= 4))
+	// The v field defines counts 1 (short generic) and
+	// 4 (long generic); other counts render the string
+	// "null", matching ICU.
+	switch count {
+	case 1:
+		c.write(c.f.zoneGenericName(c.t, false))
+	case 4:
+		c.write(c.f.zoneGenericName(c.t, true))
+	default:
+		c.write("null")
+	}
 }
 
 func handleZoneID(c *formatContext, count int) {
@@ -255,59 +295,345 @@ func modifiedJulianDay(year int, month time.Month, day int) int {
 	return jdn - 2400001
 }
 
-// zoneGenericName renders the v field: the generic
-// non-location name for the zone at t, falling back to
-// the localized GMT format.
-func (f *Formatter) zoneGenericName(t time.Time, long bool) string {
-	d := f.loc.Data()
+// canonicalZone resolves a zone name to its CLDR
+// canonical zone name.
+func canonicalZone(name string) string {
+	if c, ok := cldrdata.ZoneCanonical[name]; ok {
+		return c
+	}
+	return name
+}
+
+// zoneDataName returns the zone name used for CLDR data
+// lookups: the location name with UTC mapped to its
+// CLDR key.
+func zoneDataName(t time.Time) string {
 	name := t.Location().String()
 	if name == "UTC" {
-		name = "Etc/UTC"
+		return "Etc/UTC"
 	}
-	if periods, ok := cldrdata.ZoneMetazones[name]; ok {
-		unix := t.Unix()
-		if unix >= 0 && unix < 253402300740 {
-			for _, p := range periods {
-				if unix >= p.From && unix < p.To {
-					if mz, ok := d.Metazones[p.Metazone]; ok {
-						gen := mz.ShortGen
-						if long {
-							gen = mz.LongGen
-						}
-						if gen != "" {
-							return gen
-						}
-					}
-					break
-				}
-			}
-		}
+	return name
+}
+
+// zoneGenericName renders the v and V count-4 fields:
+// the generic name for the zone at t. The generic
+// non-location name applies first; where none applies,
+// the generic location name (exemplar city or country
+// in the locale region format) applies; the localized
+// GMT format is the final fallback.
+func (f *Formatter) zoneGenericName(t time.Time, long bool) string {
+	if s, ok := f.genericNonLocationName(t, long); ok {
+		return s
+	}
+	if s, ok := f.locationName(t); ok {
+		return s
 	}
 	return f.localizedGMT(t, long)
 }
 
-// zoneIDName renders the V field: 1 = short generic
-// name, 2 = long time zone ID, 3 = exemplar city
-// derived from the zone ID, 4 = long generic name.
+// genericNonLocationName returns the generic
+// non-location name for the zone at t, following the
+// ICU generic name algorithm: a zone generic name
+// wins outright; otherwise the metazone generic name
+// applies subject to two rules. A zone with no
+// daylight saving in effect or in prospect (no
+// savings at t or within 184 days either side) uses
+// its standard specific name in place of the generic
+// name, unless the two are equal ignoring case. A
+// metazone generic name whose reference zone for the
+// locale region differs from the zone applies only
+// when the zone and the reference zone share raw and
+// daylight offsets at t; otherwise the name is
+// disambiguated with the zone location through the
+// fallback format.
+func (f *Formatter) genericNonLocationName(t time.Time, long bool) (string, bool) {
+	d := f.loc.Data()
+	name := zoneDataName(t)
+	canon := canonicalZone(name)
+	if zn, ok := zoneNamesFor(d, name); ok {
+		if s := genericOf(zn.LongGen, zn.ShortGen, long); s != "" {
+			return s, true
+		}
+	}
+	p, ok := metazonePeriodAt(name, t)
+	if !ok {
+		return "", false
+	}
+	mzGeneric := ""
+	if mz, ok := d.Metazones[p.Metazone]; ok {
+		mzGeneric = genericOf(mz.LongGen, mz.ShortGen, long)
+	}
+	if noDaylightSaving(name, t) {
+		if std := f.specificStandardName(t, long); std != "" && !strings.EqualFold(std, mzGeneric) {
+			return std, true
+		}
+	}
+	if mzGeneric == "" {
+		return "", false
+	}
+	ref := referenceZone(p.Metazone, f.localeRegion())
+	if ref == "" || ref == canon {
+		return mzGeneric, true
+	}
+	_, off := t.Zone()
+	zoneRaw := rawOffset(name, t)
+	zoneSavings := off - zoneRaw
+	refLoc := loadLocation(ref)
+	if refLoc == nil {
+		return mzGeneric, true
+	}
+	refT := t.Add(time.Duration(off) * time.Second).In(refLoc)
+	_, refOff := refT.Zone()
+	refRaw := rawOffset(ref, refT)
+	if zoneRaw == refRaw && zoneSavings == refOff-refRaw {
+		return mzGeneric, true
+	}
+	return f.partialLocationName(t, canon, p.Metazone, mzGeneric), true
+}
+
+// partialLocationName disambiguates a metazone generic
+// name with the zone location through the fallback
+// format: the country name when the zone is the
+// reference zone for its metazone in its country, the
+// exemplar city otherwise.
+func (f *Formatter) partialLocationName(t time.Time, canon, mzID, mzGeneric string) string {
+	loc := ""
+	if country := cldrdata.ZoneCountries[canon]; country != "" && referenceZone(mzID, country) == canon {
+		loc = f.territoryName(country)
+	} else {
+		loc = f.exemplarCity(t)
+	}
+	s := strings.Replace(f.loc.Data().FallbackFormat, "{0}", loc, 1)
+	return strings.Replace(s, "{1}", mzGeneric, 1)
+}
+
+// locationName returns the generic location name: the
+// country name for a country's primary zone, the
+// exemplar city otherwise, in the locale region
+// format. Zones without a country have no location
+// name.
+func (f *Formatter) locationName(t time.Time) (string, bool) {
+	canon := canonicalZone(zoneDataName(t))
+	country := cldrdata.ZoneCountries[canon]
+	if country == "" {
+		return "", false
+	}
+	loc := f.exemplarCity(t)
+	if isPrimaryZone(canon, country) {
+		loc = f.territoryName(country)
+	}
+	return strings.Replace(f.loc.Data().RegionFormat, "{0}", loc, 1), true
+}
+
+// territoryName returns the locale display name of a
+// country code.
+func (f *Formatter) territoryName(country string) string {
+	if s, ok := f.loc.Data().TerritoryNames[country]; ok && s != "" {
+		return s
+	}
+	return country
+}
+
+// isPrimaryZone reports whether the zone is its
+// country's primary zone: the CLDR-designated primary
+// zone, or the country's only canonical zone.
+func isPrimaryZone(canon, country string) bool {
+	if cldrdata.PrimaryZones[country] == canon {
+		return true
+	}
+	return countryZoneCounts[country] == 1
+}
+
+var countryZoneCounts = func() map[string]int {
+	m := map[string]int{}
+	for _, c := range cldrdata.ZoneCountries {
+		m[c]++
+	}
+	return m
+}()
+
+// referenceZone returns the reference zone for a
+// metazone in a region, falling back to the world
+// reference zone.
+func referenceZone(mzID, region string) string {
+	if z, ok := cldrdata.ReferenceZonesByRegion[mzID+"|"+region]; ok {
+		return z
+	}
+	return cldrdata.ReferenceZonesWorld[mzID]
+}
+
+// localeRegion returns the region subtag of the
+// Formatter's locale (for example "US" for en-US), or
+// "001" when the tag carries no region.
+func (f *Formatter) localeRegion() string {
+	region := "001"
+	for _, part := range strings.Split(f.loc.Tag(), "-") {
+		if len(part) == 2 && part[0] >= 'A' && part[0] <= 'Z' && part[1] >= 'A' && part[1] <= 'Z' {
+			region = part
+		} else if len(part) == 3 && part[0] >= '0' && part[0] <= '9' {
+			region = part
+		}
+	}
+	return region
+}
+
+// rawOffset returns the zone's standard (raw) UTC
+// offset at t. Where CLDR carries explicit metazone
+// period offsets, the period standard offset is the
+// raw offset. Otherwise the raw offset is the minimum
+// offset in effect during the year containing t,
+// which is the standard offset for zones whose
+// daylight offset exceeds the standard offset.
+func rawOffset(name string, t time.Time) int {
+	if p, ok := periodAt(name, t.Unix()); ok && p.OffsetsKnown {
+		return p.StdOffset
+	}
+	return minOffsetInYear(t)
+}
+
+var minOffsetCache sync.Map // string -> int, keyed by zone name and year
+
+// minOffsetInYear returns the minimum UTC offset in
+// effect in t's zone during the calendar year
+// containing t, sampled monthly.
+func minOffsetInYear(t time.Time) int {
+	key := t.Location().String() + "|" + strconv.Itoa(t.Year())
+	if v, ok := minOffsetCache.Load(key); ok {
+		return v.(int)
+	}
+	loc := t.Location()
+	_, min := t.Zone()
+	for m := time.January; m <= time.December; m++ {
+		u := time.Date(t.Year(), m, 15, 12, 0, 0, 0, loc)
+		if _, off := u.Zone(); off < min {
+			min = off
+		}
+	}
+	minOffsetCache.Store(key, min)
+	return min
+}
+
+// noDaylightSaving reports whether the zone has no
+// daylight saving at t or within 184 days either
+// side: the daylight savings (offset minus raw
+// offset) is zero throughout the window.
+func noDaylightSaving(name string, t time.Time) bool {
+	loc := t.Location()
+	const window = 184 * 24 * time.Hour
+	start := t.Add(-window)
+	end := t.Add(window)
+	for u := start; !u.After(end); u = u.Add(6 * time.Hour) {
+		_, off := u.In(loc).Zone()
+		if off != rawOffset(name, u) {
+			return false
+		}
+	}
+	return true
+}
+
+var locationCache sync.Map // string -> *time.Location
+
+// loadLocation loads a zone by name, caching results.
+// It returns nil for names Go cannot load.
+func loadLocation(name string) *time.Location {
+	if v, ok := locationCache.Load(name); ok {
+		return v.(*time.Location)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	locationCache.Store(name, loc)
+	return loc
+}
+
+func genericOf(longGen, shortGen string, long bool) string {
+	if long {
+		return longGen
+	}
+	return shortGen
+}
+
+// zoneIDName renders the V field: 1 = BCP 47 short
+// zone ID, 2 = zone ID as given, 3 = exemplar city,
+// 4 = long generic name. Counts of 5 and above render
+// the string "null", matching ICU.
 func (f *Formatter) zoneIDName(t time.Time, count int) string {
 	name := t.Location().String()
-	if name == "UTC" {
-		name = "Etc/UTC"
-	}
 	switch {
+	case count == 1:
+		if id, ok := cldrdata.ZoneShortIDs[name]; ok {
+			return id
+		}
+		if id, ok := cldrdata.ZoneShortIDs[canonicalZone(name)]; ok {
+			return id
+		}
+		return "unk"
 	case count == 2:
-		return name
+		if name != "" {
+			return name
+		}
+		return customZoneID(t)
 	case count == 3:
-		city := name
+		return f.exemplarCity(t)
+	case count == 4:
+		if s, ok := f.locationName(t); ok {
+			return s
+		}
+		return f.localizedGMT(t, true)
+	default:
+		return "null"
+	}
+}
+
+// customZoneID renders the GMT-offset zone ID of a
+// fixed-offset zone with no name, in the form
+// GMT+07:00.
+func customZoneID(t time.Time) string {
+	_, off := t.Zone()
+	sign := "+"
+	if off < 0 {
+		sign = "-"
+		off = -off
+	}
+	return fmt.Sprintf("GMT%s%02d:%02d", sign, off/3600, off%3600/60)
+}
+
+// exemplarCity renders the V count-3 form: the CLDR
+// exemplar city for the zone, resolved through the
+// locale override, the root exemplar city, and the
+// canonical zone. Zones without exemplar data derive
+// the city from the canonical zone ID; zones with no
+// canonical form render the localized unknown-location
+// name.
+func (f *Formatter) exemplarCity(t time.Time) string {
+	d := f.loc.Data()
+	name := zoneDataName(t)
+	canon := canonicalZone(name)
+	for _, cand := range [2]string{name, canon} {
+		if city, ok := d.ExemplarCities[cand]; ok {
+			return city
+		}
+	}
+	for _, cand := range [2]string{name, canon} {
+		if city, ok := cldrdata.RootExemplarCities[cand]; ok {
+			return city
+		}
+	}
+	if cldrdata.CanonicalZones[canon] && !strings.HasPrefix(canon, "Etc/") {
+		city := canon
 		if i := strings.LastIndex(city, "/"); i >= 0 {
 			city = city[i+1:]
 		}
 		return strings.ReplaceAll(city, "_", " ")
-	case count >= 4:
-		return f.zoneGenericName(t, true)
-	default:
-		return f.zoneGenericName(t, false)
 	}
+	if s, ok := d.ExemplarCities["Etc/Unknown"]; ok {
+		return s
+	}
+	if s, ok := cldrdata.RootExemplarCities["Etc/Unknown"]; ok {
+		return s
+	}
+	return "Unknown Location"
 }
 
 // fieldHandlers dispatches LDML field symbols to their
@@ -362,8 +688,9 @@ var fieldHandlers = [256]fieldHandler{
 	'x': isoHandler(false),
 	'u': handleExtendedYear,
 	'r': handleExtendedYear,
-	'Q': handleQuarter,
-	'q': handleQuarter,
+	'U': handleCyclicYear,
+	'Q': quarterHandler(false),
+	'q': quarterHandler(true),
 	'w': handleWeekOfYear,
 	'W': handleWeekOfMonth,
 	'F': handleDayOfWeekInMonth,
@@ -613,80 +940,135 @@ var negativeDSTStandardOffsets = map[string]int{
 	"Europe/Dublin":     3600,
 }
 
+// metazonePeriodAt returns the metazone period for
+// the zone at t. Metazone names apply only for dates
+// from the Unix epoch through the end of year 9999
+// (9999-12-31T23:59:00Z), matching ICU metazone
+// mapping coverage.
+func metazonePeriodAt(name string, t time.Time) (cldrdata.MetazonePeriod, bool) {
+	unix := t.Unix()
+	if unix < 0 || unix >= 253402300740 {
+		return cldrdata.MetazonePeriod{}, false
+	}
+	return periodAt(name, unix)
+}
+
+// periodAt returns the metazone period containing the
+// Unix time, without the epoch range limit. Alternate
+// zone names resolve through the canonical zone.
+func periodAt(name string, unix int64) (cldrdata.MetazonePeriod, bool) {
+	for _, p := range cldrdata.ZoneMetazones[name] {
+		if unix >= p.From && unix < p.To {
+			return p, true
+		}
+	}
+	if canon := canonicalZone(name); canon != name {
+		for _, p := range cldrdata.ZoneMetazones[canon] {
+			if unix >= p.From && unix < p.To {
+				return p, true
+			}
+		}
+	}
+	return cldrdata.MetazonePeriod{}, false
+}
+
 // daylightSaving reports whether t falls in its zone's
 // daylight saving period in the sense used for
-// standard/daylight name selection. ICU (and therefore
-// CLDR name selection) normalizes negative-DST zones to
-// the classic model: the larger-offset period is the
-// daylight period (Irish Standard Time in summer), even
-// though tzdb models the smaller-offset winter period
-// as negative DST. Go tzdata encodings disagree on
-// which period IsDST flags for these zones (the
-// embedded tzdata of some Go releases follows tzdb,
-// others the classic model), so IsDST alone inverted
-// the Irish metazone name choice on CI. For
-// negative-DST zones the period is therefore derived
-// from the offset alone: daylight saving holds exactly
-// when the offset equals the zone's larger (standard
-// in tzdb terms) offset.
+// standard/daylight name selection: the daylight
+// savings (offset minus raw offset) is nonzero. The
+// raw offset comes from the CLDR metazone period
+// offsets where CLDR carries them, which encode the
+// classic model for negative-DST zones (Dublin's
+// daylight offset is +01:00, Irish Standard Time in
+// summer); this is independent of the host tzdata
+// IsDST encoding, which disagrees across Go tzdata
+// releases for those zones. Where no period covers t,
+// negative-DST zones resolve by offset and other zones
+// by the tzdata IsDST flag.
 func daylightSaving(t time.Time, zone string) bool {
+	_, off := t.Zone()
+	if _, ok := periodAt(zone, t.Unix()); ok {
+		return off != rawOffset(zone, t)
+	}
 	if std, ok := negativeDSTStandardOffsets[zone]; ok {
-		_, off := t.Zone()
 		return off == std
 	}
 	return t.IsDST()
 }
 
+// zoneNamesFor returns the zone-specific names for a
+// zone name, resolving through the canonical zone.
+func zoneNamesFor(d *cldrdata.Locale, name string) (cldrdata.ZoneNames, bool) {
+	if zn, ok := d.Zones[name]; ok {
+		return zn, true
+	}
+	zn, ok := d.Zones[canonicalZone(name)]
+	return zn, ok
+}
+
 // zoneSpecificName renders the z field: the specific
-// non-location name for the zone at t, falling back to
+// non-location name for the zone at t (zone-specific
+// name, else metazone specific name), falling back to
 // the localized GMT format.
 func (f *Formatter) zoneSpecificName(t time.Time, long bool) string {
 	d := f.loc.Data()
-	name := t.Location().String()
-	if name == "UTC" {
-		name = "Etc/UTC"
-	}
+	name := zoneDataName(t)
 	dst := daylightSaving(t, name)
-	if zn, ok := d.Zones[name]; ok {
+	if zn, ok := zoneNamesFor(d, name); ok {
 		if s := pickZoneName(zn.LongStd, zn.LongDst, zn.ShortStd, zn.ShortDst, long, dst); s != "" {
 			return s
 		}
 	}
-	if periods, ok := cldrdata.ZoneMetazones[name]; ok {
-		unix := t.Unix()
-		// Metazone specific names apply only for dates
-		// from the Unix epoch through the end of year
-		// 9999 (9999-12-31T23:59:00Z); outside that range
-		// the localized GMT format applies. (Zone-specific
-		// names above are not subject to this limit.)
-		if unix >= 0 && unix < 253402300740 {
-			for _, p := range periods {
-				if unix >= p.From && unix < p.To {
-					if mz, ok := d.Metazones[p.Metazone]; ok {
-						if s := pickZoneName(mz.LongStd, mz.LongDst, mz.ShortStd, mz.ShortDst, long, dst); s != "" && s != gmtMetazoneName(d, long, dst) {
-							return s
-						}
-					}
-					break
-				}
+	if p, ok := metazonePeriodAt(name, t); ok {
+		if mz, ok := d.Metazones[p.Metazone]; ok {
+			if s := f.metazoneSpecificName(p.Metazone, mz, long, dst); s != "" {
+				return s
 			}
 		}
 	}
 	return f.localizedGMT(t, long)
 }
 
-// gmtMetazoneName returns the GMT metazone's specific
-// name for the requested form. A metazone specific name
-// equal to the GMT metazone's name (for example the
-// Irish metazone's standard name) does not count as a
-// specific name; the localized GMT format applies
-// instead.
-func gmtMetazoneName(d *cldrdata.Locale, long, dst bool) string {
-	gmt, ok := d.Metazones["GMT"]
-	if !ok {
-		return ""
+// metazoneSpecificName returns a metazone specific
+// name. A metazone long specific name equal to the
+// GMT metazone's corresponding long name does not
+// count as a specific name (ICU does not store such
+// names; the Irish and British metazones' long
+// standard names are the examples), so the localized
+// GMT format applies instead. Short names are exempt:
+// the British metazone's short standard name "GMT" in
+// en-GB is a stored specific name. The GMT
+// metazone's own names are exempt.
+func (f *Formatter) metazoneSpecificName(mzID string, mz cldrdata.MetazoneNames, long, dst bool) string {
+	s := pickZoneName(mz.LongStd, mz.LongDst, mz.ShortStd, mz.ShortDst, long, dst)
+	if s == "" || mzID == "GMT" || !long {
+		return s
 	}
-	return pickZoneName(gmt.LongStd, gmt.LongDst, gmt.ShortStd, gmt.ShortDst, long, dst)
+	if gmt, ok := f.loc.Data().Metazones["GMT"]; ok {
+		if s == pickZoneName(gmt.LongStd, gmt.LongDst, gmt.ShortStd, gmt.ShortDst, long, dst) {
+			return ""
+		}
+	}
+	return s
+}
+
+// specificStandardName returns the standard specific
+// name (zone-specific, else metazone) for the zone at
+// t, or "" if none exists.
+func (f *Formatter) specificStandardName(t time.Time, long bool) string {
+	d := f.loc.Data()
+	name := zoneDataName(t)
+	if zn, ok := zoneNamesFor(d, name); ok {
+		if s := pickZoneName(zn.LongStd, zn.LongDst, zn.ShortStd, zn.ShortDst, long, false); s != "" {
+			return s
+		}
+	}
+	if p, ok := metazonePeriodAt(name, t); ok {
+		if mz, ok := d.Metazones[p.Metazone]; ok {
+			return f.metazoneSpecificName(p.Metazone, mz, long, false)
+		}
+	}
+	return ""
 }
 
 func pickZoneName(longStd, longDst, shortStd, shortDst string, long, dst bool) string {

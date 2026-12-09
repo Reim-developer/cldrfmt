@@ -41,7 +41,7 @@ type part struct {
 
 // supportedFields is the set of LDML date field symbols
 // (UTS #35, Part 4) this package implements.
-const supportedFields = "GyYMLdDEecahHKkmsSzZXxBQqwWFAOvVburg"
+const supportedFields = "GyYMLdDEecahHKkmsSzZXxBQqwWFAOvVburgU"
 
 func isSupportedField(c byte) bool {
 	return strings.IndexByte(supportedFields, c) >= 0
@@ -104,9 +104,6 @@ func compilePattern(pattern string) ([]part, error) {
 			for j < len(pattern) && pattern[j] == c {
 				j++
 			}
-			if (c == 'Q' || c == 'q') && j-i >= 3 {
-				return nil, &PatternError{Pattern: pattern, Offset: i, Msg: "textual quarter width unsupported"}
-			}
 			parts = append(parts, part{kind: partField, field: c, count: j - i})
 			i = j
 		default:
@@ -128,12 +125,12 @@ type Formatter struct {
 
 // Compile compiles an LDML date pattern (UTS #35, Part 4)
 // for the locale. Supported field symbols are G, y, Y, u,
-// r, M, L, Q, q, w, W, d, D, F, g, E, e, c, a, b, B, h, H,
-// K, k, m, s, S, A, z, Z, O, v, V, X, and x; quoted text
-// is literal. Quarter fields Q and q support numeric
-// widths 1-2; textual quarter widths require quarter
-// name data the embedded CLDR tables do not carry and
-// return a *PatternError. Malformed patterns and
+// r, U, M, L, Q, q, w, W, d, D, F, g, E, e, c, a, b, B,
+// h, H, K, k, m, s, S, A, z, Z, O, v, V, X, and x; quoted
+// text is literal. The cyclic year field U renders the
+// year of era numerically: cyclic year names belong to
+// calendars with cyclic years, and this package formats
+// the Gregorian calendar. Malformed patterns and
 // unsupported fields return a *PatternError.
 func Compile(loc locale.Locale, pattern string) (*Formatter, error) {
 	if !loc.Valid() {

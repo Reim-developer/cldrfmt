@@ -142,10 +142,11 @@ func TestExtendedFields(t *testing.T) {
 		{"OOOO", "GMT-08:00"},
 		{"v", "PT"},
 		{"vvvv", "Pacific Time"},
-		{"V", "PT"},
+		{"V", "uslax"},
 		{"VV", "America/Los_Angeles"},
 		{"VVV", "Los Angeles"},
-		{"VVVV", "Pacific Time"},
+		{"VVVV", "Los Angeles Time"},
+		{"VVVVV", "null"},
 	}
 	for _, c := range zoneCases {
 		f := mustCompile(t, "en-US", c.pattern)
@@ -201,8 +202,6 @@ func TestPatternErrors(t *testing.T) {
 	bad := []string{
 		"yyyy 'unterminated",
 		"'",
-		"QQQ", // textual quarter width: unsupported
-		"U",   // cyclic year: unsupported
 		"yyyy-MM-dd'T'HH:mm:ss.SSSXXX'extra",
 	}
 	for _, p := range bad {

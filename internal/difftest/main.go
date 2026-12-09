@@ -30,6 +30,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/Reim-developer/cldrfmt/datetime"
+	"github.com/Reim-developer/cldrfmt/internal/cldrdata"
 	"github.com/Reim-developer/cldrfmt/locale"
 )
 
@@ -115,6 +116,13 @@ var patterns = []string{
 	"e c Y D", "yyyy-DDD", "MMM d, ''yy",
 	"h 'o''clock' a", "EEEE d MMM y HH:mm:ss z",
 	"yyyy-MM-dd HH:mm:ss xxxxx", "yyyy-MM-dd HH:mm:ss XXXXX",
+	"Q", "QQ", "QQQ", "QQQQ", "QQQQQ", "QQQQQQ",
+	"q", "qq", "qqq", "qqqq", "qqqqq",
+	"U", "UU", "UUU", "UUUU", "UUUUU",
+	"u", "uu", "uuu", "uuuu", "r", "rr", "rrr", "rrrr",
+	"V", "VV", "VVV", "VVVV", "VVVVV",
+	"v", "vv", "vvv", "vvvv", "vvvvv",
+	"QQQQ y", "qqqq y", "y UUUU",
 }
 
 func generateCases() []testCase {
@@ -160,8 +168,52 @@ func generateCases() []testCase {
 				}
 			}
 		}
+		// Zone-name sweep: V and v forms across the
+		// full zone set (exemplar cities, short IDs,
+		// generic names).
+		for _, p := range []string{"V", "VV", "VVV", "VVVV", "v", "vvvv", "z", "zzzz"} {
+			for _, ts := range []int64{timestamps[17], timestamps[1]} {
+				for _, z := range sweepZones() {
+					cases = append(cases, testCase{loc, "P", p, ts, z})
+				}
+			}
+		}
 	}
 	return cases
+}
+
+// sweepZones returns every zone name the zone-name
+// sweep exercises: the CLDR canonical set, alternate
+// names resolving to it, and the Etc and POSIX zones
+// Go can load.
+func sweepZones() []string {
+	set := map[string]bool{}
+	for z := range cldrdata.CanonicalZones {
+		set[z] = true
+	}
+	for z := range cldrdata.ZoneCanonical {
+		set[z] = true
+	}
+	for _, z := range []string{
+		"Etc/UTC", "Etc/GMT", "Etc/GMT+5", "Etc/GMT-8",
+		"Etc/GMT+12", "GMT", "CST6CDT", "EST5EDT",
+		"MST7MDT", "PST8PDT", "EST", "MST", "HST",
+		"SystemV/CST6CDT", "SystemV/EST5", "UTC",
+	} {
+		set[z] = true
+	}
+	var out []string
+	for z := range set {
+		if z == "UTC" {
+			out = append(out, z)
+			continue
+		}
+		if _, err := time.LoadLocation(z); err == nil {
+			out = append(out, z)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func formatGo(c testCase) (string, int, error) {
