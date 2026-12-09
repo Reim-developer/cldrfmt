@@ -103,6 +103,9 @@ func main() {
 	if err := g.writeSkeleton(filepath.Join(*outDir, "skeleton.go"), locales); err != nil {
 		fatal(err)
 	}
+	if err := g.writeCalendars(filepath.Join(*outDir, "calendars.go"), locales); err != nil {
+		fatal(err)
+	}
 	fmt.Printf("gen: wrote tables for %d locales from CLDR %s\n", len(locales), cldrVersion)
 }
 
