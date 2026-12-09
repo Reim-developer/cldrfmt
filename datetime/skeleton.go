@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/Reim-developer/cldrfmt/internal/cldrdata"
@@ -1491,6 +1492,27 @@ func BestPattern(loc locale.Locale, skeleton string) (string, error) {
 	if !loc.Valid() {
 		return "", fmt.Errorf("datetime: invalid locale")
 	}
+	key := loc.Tag() + "\x00" + skeleton
+	if v, ok := bestPatternCache.Load(key); ok {
+		r := v.(bestPatternResult)
+		return r.pattern, r.err
+	}
+	pattern, err := bestPatternUncached(loc, skeleton)
+	bestPatternCache.Store(key, bestPatternResult{pattern, err})
+	return pattern, err
+}
+
+type bestPatternResult struct {
+	pattern string
+	err     error
+}
+
+// bestPatternCache memoizes BestPattern results; the
+// matching computation is deterministic per locale and
+// skeleton, and results are immutable.
+var bestPatternCache sync.Map
+
+func bestPatternUncached(loc locale.Locale, skeleton string) (string, error) {
 	e := skelEngines[loc.Tag()]
 	cDayPeriod := byte('a')
 	if dp := loc.Data().DayPeriods[0]; dp[0] == "am" && dp[1] == "pm" {
@@ -1561,10 +1583,29 @@ func BestPattern(loc locale.Locale, skeleton string) (string, error) {
 // CompileSkeleton returns a Formatter for the best
 // pattern for a skeleton in the locale. It is
 // equivalent to BestPattern followed by Compile.
+// Formatters are cached per locale and skeleton and
+// are safe for concurrent use.
 func CompileSkeleton(loc locale.Locale, skeleton string) (*Formatter, error) {
-	pattern, err := BestPattern(loc, skeleton)
-	if err != nil {
-		return nil, err
+	if !loc.Valid() {
+		return nil, fmt.Errorf("datetime: invalid locale")
 	}
-	return Compile(loc, pattern)
+	key := loc.Tag() + "\x00" + skeleton
+	if v, ok := skeletonFormatterCache.Load(key); ok {
+		r := v.(skeletonFormatterResult)
+		return r.formatter, r.err
+	}
+	pattern, err := BestPattern(loc, skeleton)
+	var f *Formatter
+	if err == nil {
+		f, err = Compile(loc, pattern)
+	}
+	skeletonFormatterCache.Store(key, skeletonFormatterResult{f, err})
+	return f, err
 }
+
+type skeletonFormatterResult struct {
+	formatter *Formatter
+	err       error
+}
+
+var skeletonFormatterCache sync.Map
