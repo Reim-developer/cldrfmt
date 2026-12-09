@@ -34,11 +34,12 @@ import (
 )
 
 type testCase struct {
-	locale string
-	style  relativetime.Style
-	form   string // A, N, DN, DL, ABS
-	unit   relativetime.Unit
-	arg    string // quantity literal, or direction name for ABS
+	locale  string
+	style   relativetime.Style
+	form    string // A, N, DN, DL, ABS, WD
+	unit    relativetime.Unit
+	weekday relativetime.Weekday // WD form only
+	arg     string               // quantity literal, or direction name for ABS and WD
 }
 
 var unitNames = [...]string{
@@ -50,6 +51,11 @@ var styleNames = [...]string{"LONG", "SHORT", "NARROW"}
 
 var directionNames = [...]string{
 	"LAST_2", "LAST", "THIS", "NEXT", "NEXT_2", "PLAIN",
+}
+
+var weekdayNames = [...]string{
+	"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY",
+	"THURSDAY", "FRIDAY", "SATURDAY",
 }
 
 func generateCases() []testCase {
@@ -92,7 +98,7 @@ func generateCases() []testCase {
 			for _, unit := range units {
 				for _, q := range quantities {
 					for _, form := range []string{"A", "N", "DN", "DL"} {
-						cases = append(cases, testCase{loc, style, form, unit, q})
+						cases = append(cases, testCase{locale: loc, style: style, form: form, unit: unit, arg: q})
 					}
 				}
 				// Absolute forms: ICU AbsoluteUnit has no
@@ -104,7 +110,14 @@ func generateCases() []testCase {
 					continue
 				}
 				for _, dir := range directionNames {
-					cases = append(cases, testCase{loc, style, "ABS", unit, dir})
+					cases = append(cases, testCase{locale: loc, style: style, form: "ABS", unit: unit, arg: dir})
+				}
+			}
+			// Weekday absolute forms: ICU AbsoluteUnit
+			// SUNDAY through SATURDAY.
+			for wd := relativetime.Sunday; wd <= relativetime.Saturday; wd++ {
+				for _, dir := range directionNames {
+					cases = append(cases, testCase{locale: loc, style: style, form: "WD", weekday: wd, arg: dir})
 				}
 			}
 		}
@@ -166,6 +179,17 @@ func runGo(c testCase) (string, error) {
 	f, err := relativetime.New(loc, c.style)
 	if err != nil {
 		return "", err
+	}
+	if c.form == "WD" {
+		dir := directionByName(c.arg)
+		s, ok, err := f.FormatWeekday(dir, c.weekday)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "NULL", nil
+		}
+		return s, nil
 	}
 	if c.form == "ABS" {
 		dir := directionByName(c.arg)
@@ -246,9 +270,17 @@ func classify(c testCase, goOut, icuOut string) string {
 		// and the cases pass once the generator emits
 		// relative types -2 and 2.
 		return "relative-2-data-gap"
-	case c.form == "ABS":
+	case c.form == "ABS" || c.form == "WD":
 		if goOut == "NULL" || icuOut == "NULL" {
 			return "absolute-existence"
+		}
+		// CLDR 49 changed the case of some narrow
+		// weekday names (pl-PL narrow "p" for ICU's
+		// CLDR 48 "P"); a case-only difference is
+		// oracle skew, not an implementation
+		// divergence.
+		if c.form == "WD" && strings.EqualFold(goOut, icuOut) {
+			return "weekday-case-skew"
 		}
 		return "absolute-form"
 	case skeleton(goOut) == skeleton(icuOut):
@@ -312,8 +344,14 @@ func main() {
 	cases := generateCases()
 	var in bytes.Buffer
 	for _, c := range cases {
+		unit := unitNames[c.unit]
+		form := c.form
+		if form == "WD" {
+			unit = weekdayNames[c.weekday]
+			form = "ABS"
+		}
 		fmt.Fprintf(&in, "%s\t%s\t%s\t%s\t%s\n",
-			c.locale, styleNames[c.style], c.form, unitNames[c.unit], c.arg)
+			c.locale, styleNames[c.style], form, unit, c.arg)
 	}
 	cmd := exec.Command(*javaBin, "-cp", tmp+string(os.PathListSeparator)+*jar, "Oracle")
 	cmd.Stdin = &in
@@ -354,7 +392,11 @@ func main() {
 	classCounts := map[string]int{}
 	for _, d := range divs {
 		classCounts[d.class]++
-		s := sig{d.c.locale, styleNames[d.c.style], d.c.form, unitNames[d.c.unit], d.class}
+		unit := unitNames[d.c.unit]
+		if d.c.form == "WD" {
+			unit = weekdayNames[d.c.weekday]
+		}
+		s := sig{d.c.locale, styleNames[d.c.style], d.c.form, unit, d.class}
 		groups[s] = append(groups[s], d)
 	}
 	sigs := make([]sig, 0, len(groups))
