@@ -359,7 +359,7 @@ var RelativeTimes = map[string][3][8]RelativeUnit{
 			for _, unit := range relativeUnits {
 				f := dig(fields, unit+style)
 				var relCells []string
-				for _, n := range []int{-1, 0, 1} {
+				for _, n := range []int{-2, -1, 0, 1, 2} {
 					if s := str(f, fmt.Sprintf("relative-type-%d", n)); s != "" {
 						relCells = append(relCells, fmt.Sprintf("%d: %s", n, q(s)))
 					}
