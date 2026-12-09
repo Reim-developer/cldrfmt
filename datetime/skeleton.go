@@ -576,12 +576,32 @@ type skelEngine struct {
 	decimalSep string
 }
 
-var skelEngines = func() map[string]*skelEngine {
-	m := map[string]*skelEngine{}
-	for _, tag := range locale.Supported() {
-		loc := locale.MustParse(tag)
-		sd := cldrdata.Skeletons[tag]
-		e := &skelEngine{loc: loc, sd: &sd, buddhist: loc.Tag() == "th-TH", decimalSep: "."}
+var skelEngineCache sync.Map // string -> *skelEngine
+
+// skelEngineFor returns the skeleton engine for the
+// locale's selected calendar, building it on first use.
+func skelEngineFor(loc locale.Locale) *skelEngine {
+	key := loc.Tag() + "|" + loc.Calendar()
+	if v, ok := skelEngineCache.Load(key); ok {
+		return v.(*skelEngine)
+	}
+	e := buildSkelEngine(loc)
+	actual, _ := skelEngineCache.LoadOrStore(key, e)
+	return actual.(*skelEngine)
+}
+
+func buildSkelEngine(loc locale.Locale) *skelEngine {
+	{
+		base := cldrdata.Skeletons[loc.Data().Tag]
+		cd := loc.CalendarData()
+		sd := cldrdata.SkeletonData{
+			AvailableFormats: cd.AvailableFormats,
+			AppendItems:      cd.AppendItems,
+			FieldNames:       base.FieldNames,
+			PreferredHour:    base.PreferredHour,
+			AllowedHours:     base.AllowedHours,
+		}
+		e := &skelEngine{loc: loc, sd: &sd, buddhist: loc.Calendar() == "buddhist", decimalSep: "."}
 		if nd, ok := cldrdata.Numbers[loc.Tag()]; ok && nd.Symbols.Decimal != "" {
 			e.decimalSep = nd.Symbols.Decimal
 		}
@@ -620,10 +640,9 @@ var skelEngines = func() map[string]*skelEngine {
 		for _, c := range e.candidates {
 			seenSig[keySignature(c.keyFields)] = true
 		}
-		data := loc.Data()
 		var standardPatterns []string
 		for i := 0; i < 4; i++ {
-			standardPatterns = append(standardPatterns, data.DateFormats[i], data.TimeFormats[i])
+			standardPatterns = append(standardPatterns, cd.DateFormats[i], cd.TimeFormats[i])
 		}
 		for _, pat := range standardPatterns {
 			if pat == "" {
@@ -681,10 +700,9 @@ var skelEngines = func() map[string]*skelEngine {
 			}
 			return icuKeyLess(e.candidates[i].keyFields, e.candidates[j].keyFields)
 		})
-		m[tag] = e
+		return e
 	}
-	return m
-}()
+}
 
 // keySignature renders key fields as a comparable
 // signature in ICU field index order.
@@ -1400,7 +1418,7 @@ func BestPattern(loc locale.Locale, skeleton string) (string, error) {
 	if !loc.Valid() {
 		return "", fmt.Errorf("datetime: invalid locale")
 	}
-	key := loc.Tag() + "\x00" + skeleton
+	key := loc.Tag() + "|" + loc.Calendar() + "\x00" + skeleton
 	if v, ok := bestPatternCache.Load(key); ok {
 		r := v.(bestPatternResult)
 		return r.pattern, r.err
@@ -1421,9 +1439,9 @@ type bestPatternResult struct {
 var bestPatternCache sync.Map
 
 func bestPatternUncached(loc locale.Locale, skeleton string) (string, error) {
-	e := skelEngines[loc.Tag()]
+	e := skelEngineFor(loc)
 	cDayPeriod := byte('a')
-	if dp := loc.Data().DayPeriods[0]; dp[0] == "am" && dp[1] == "pm" {
+	if dp := loc.CalendarData().DayPeriods[0]; dp[0] == "am" && dp[1] == "pm" {
 		cDayPeriod = 'B'
 	}
 	if hp, ok := e.sd.AvailableFormats["h"]; ok {
@@ -1479,9 +1497,9 @@ func bestPatternUncached(loc locale.Locale, skeleton string) (string, error) {
 	style := combineLength(dateSkel)
 	var combining string
 	if style == Full || style == Long {
-		combining = loc.Data().AtTimeFmt[style]
+		combining = loc.CalendarData().AtTimeFmt[style]
 	} else {
-		combining = loc.Data().DateTimeFmt[style]
+		combining = loc.CalendarData().DateTimeFmt[style]
 	}
 	out := strings.Replace(combining, "{1}", datePattern, 1)
 	out = strings.Replace(out, "{0}", timePattern, 1)
@@ -1497,7 +1515,7 @@ func CompileSkeleton(loc locale.Locale, skeleton string) (*Formatter, error) {
 	if !loc.Valid() {
 		return nil, fmt.Errorf("datetime: invalid locale")
 	}
-	key := loc.Tag() + "\x00" + skeleton
+	key := loc.Tag() + "|" + loc.Calendar() + "\x00" + skeleton
 	if v, ok := skeletonFormatterCache.Load(key); ok {
 		r := v.(skeletonFormatterResult)
 		return r.formatter, r.err
