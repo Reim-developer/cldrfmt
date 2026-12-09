@@ -118,7 +118,7 @@ func TestExtendedFields(t *testing.T) {
 		{"en-US", "q", tm, "4"},
 		{"en-US", "F", tm, "2"},
 		{"en-US", "A", tm, "54245000"},
-		{"en-US", "g", tm, "61383"},
+		{"en-US", "g", tm, "2461384"},
 		{"en-US", "w", tm, "50"},
 		{"de-DE", "w", tm, "50"},
 		{"en-US", "W", tm, "2"},

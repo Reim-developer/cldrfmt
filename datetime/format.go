@@ -236,7 +236,7 @@ func handleDayOfWeekInMonth(c *formatContext, count int) {
 }
 
 func handleModifiedJulianDay(c *formatContext, count int) {
-	c.writeNumber(modifiedJulianDay(c.year, c.month, c.day), count, false)
+	c.writeNumber(julianDayNumber(c.year, c.month, c.day), count, false)
 }
 
 func handleMillisInDay(c *formatContext, count int) {
@@ -283,16 +283,14 @@ func weekOfMonth(year int, month time.Month, day, firstDay int) int {
 	return (day-1+offset)/7 + 1
 }
 
-// modifiedJulianDay returns the Modified Julian Day
-// number (Julian day minus 2400000.5, integral part)
-// for a Gregorian date.
-func modifiedJulianDay(year int, month time.Month, day int) int {
+// julianDayNumber returns the Julian day number for a
+// Gregorian date, as ICU renders the g field.
+func julianDayNumber(year int, month time.Month, day int) int {
 	// Fliegel-Van Flandern Julian day number.
 	a := (14 - int(month)) / 12
 	y := year + 4800 - a
 	m := int(month) + 12*a - 3
-	jdn := day + (153*m+2)/5 + 365*y + y/4 - y/100 + y/400 - 32045
-	return jdn - 2400001
+	return day + (153*m+2)/5 + 365*y + y/4 - y/100 + y/400 - 32045
 }
 
 // canonicalZone resolves a zone name to its CLDR
