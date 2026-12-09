@@ -96,6 +96,18 @@ func pow10String(exp int) string {
 	return "1" + strings.Repeat("0", exp)
 }
 
+// scaledIsOne reports whether the scaled compact value
+// is exactly 1.
+func scaledIsOne(scaled decimal) bool {
+	digits := strings.TrimRight(scaled.digits, "0")
+	if digits != "1" {
+		return false
+	}
+	// Value = digits x 10^exp; trailing zeros removed
+	// from digits raise exp by their count.
+	return scaled.exp+(len(scaled.digits)-len(digits)) == 0
+}
+
 func countCompactZeros(pattern string) int {
 	n := 0
 	for i := 0; i < len(pattern); i++ {
@@ -115,8 +127,16 @@ func (f *Formatter) renderCompactNumber(scaled decimal, cats map[string]string, 
 		return f.renderCompactPlain(intStr, fracStr)
 	}
 	selection := plainString(scaled.digits, scaled.exp)
-	cat := f.compactCategory(selection)
-	pattern := cats[cat]
+	pattern := ""
+	// An exact-count pattern (CLDR count-1, for example
+	// French "mille") applies when the rounded scaled
+	// value is exactly 1, ahead of plural-category
+	// selection.
+	if p, ok := cats["1"]; ok && scaledIsOne(scaled) {
+		pattern = p
+	} else {
+		pattern = cats[f.compactCategory(selection)]
+	}
 	if pattern == "" {
 		pattern = cats["other"]
 	}

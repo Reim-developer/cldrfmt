@@ -305,7 +305,10 @@ func compactLiteral(m map[string]any) string {
 	var rows []string
 	for _, mag := range mags {
 		var cells []string
-		for _, cat := range pluralCategories {
+		// The exact-count key "1" (CLDR count-1, for
+		// example French "mille") precedes the plural
+		// categories.
+		for _, cat := range append([]string{"1"}, pluralCategories...) {
 			if s, ok := byMag[mag][cat]; ok {
 				cells = append(cells, fmt.Sprintf("%s: %s", q(cat), q(s)))
 			}
