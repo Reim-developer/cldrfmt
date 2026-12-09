@@ -132,8 +132,40 @@ currently carries package documentation only.
 
 ## Plural rules
 
-The `plural` package is not yet implemented; it
-currently carries package documentation only.
+The `plural` package evaluates CLDR plural rules
+(UTS #35, Part 3, Section 5) for a locale and a numeric
+operand. Categories are `Zero`, `One`, `Two`, `Few`,
+`Many`, and `Other`; `Category.String()` returns the
+CLDR name. The rule type is `Cardinal` or `Ordinal`.
+
+- `plural.Select(loc, typ, decimal string)
+  (Category, error)` selects the category of a decimal
+  value given in string form. The string form preserves
+  visible fraction digits: `1.50` has $v=2$ while `1.5`
+  has $v=1$, which changes the category in locales whose
+  rules inspect $v$.
+- `plural.SelectFloat(loc, typ, f float64)
+  (Category, error)` selects the category of a float64
+  value, replicating ICU `PluralRules.select(double)`
+  operand derivation exactly, including its 32-bit
+  truncation of the $i$ operand at large magnitudes.
+  NaN selects `Other`.
+
+Operands follow UTS #35: $n$ is the absolute value,
+$i$ the integer digits, $v$ and $w$ the visible
+fraction digit counts with and without trailing zeros,
+$f$ and $t$ those digits as integers, and $e$ the
+compact decimal exponent. Rules are evaluated in the
+order zero, one, two, few, many; `Other` is the
+fallback.
+
+Accepted decimal forms are plain decimals (`123`,
+`1.50`, `-0.25`), scientific notation (`1.5e3`), and
+compact notation (`1.5c6`). Compact operands are
+computed after shifting the decimal point by the
+exponent: `1.2005c3` has the operands of 1200.5
+($i=1200$, $f=5$) with $e=3$. Malformed input returns
+a `*plural.Error` carrying the input and the reason.
 
 ## Errors
 
