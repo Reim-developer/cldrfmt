@@ -614,10 +614,12 @@ var extraDistance = [typeCount]int{
 const (
 	lengthUnit          = 10
 	textualLengthUnit   = 70
+	weekdayLengthUnit   = 70
+	monthTextualUnit    = 30
 	lengthCross         = 100
 	dayLengthCross      = 540
 	monthLengthCross    = 500
-	monthLengthCross12  = 500
+	monthLengthCross12  = 100
 	fractionalSatisfied = 10
 )
 
@@ -765,8 +767,11 @@ func lengthDistance(typ fieldType, pf, sf skelField) int {
 	pc := lengthClass(typ, pf.char, pf.len)
 	sc := lengthClass(typ, sf.char, sf.len)
 	if pc == sc {
-		if (typ == typeMonth || typ == typeQuarter) && pc == 2 || (typ == typeWeekday && pc == 1) {
-			return d * textualLengthUnit
+		if typ == typeWeekday && pc == 1 {
+			return d * weekdayLengthUnit
+		}
+		if (typ == typeMonth || typ == typeQuarter) && pc == 2 {
+			return d * monthTextualUnit
 		}
 		return d * lengthUnit
 	}
@@ -775,13 +780,19 @@ func lengthDistance(typ fieldType, pf, sf skelField) int {
 		if pc <= 1 && sc <= 1 {
 			return lengthUnit // 1 <-> 2 numeric lengths
 		}
-		if pc == 2 && sc == 1 || pc == 1 && sc == 2 {
+		if pc <= 1 && sc == 2 {
+			// A numeric pattern month satisfies a textual
+			// request at small distance (CJK numeric
+			// month patterns).
 			return monthLengthCross12 + d*lengthUnit
 		}
 		return monthLengthCross + d*lengthUnit
 	case typeDay:
-		if pc <= 1 && sc <= 1 {
-			return lengthUnit // 1 <-> 2 numeric lengths
+		if pf.len <= 2 && sf.len <= 2 {
+			return 0
+		}
+		if pf.len >= 3 && sf.len >= 3 {
+			return d * lengthUnit
 		}
 		return dayLengthCross + d*lengthUnit
 	case typeEra:
@@ -811,6 +822,11 @@ func (e *skelEngine) distance(c *candidate, skel map[fieldType]skelField) int {
 				continue
 			}
 			dist += substitutionDistance(typ, pf.char, sf.char)
+			if typ == typeMonth && sf.len <= 2 {
+				if pat, ok := c.fields[typ]; ok && pat.len < pf.len {
+					pf = pat
+				}
+			}
 			dist += lengthDistance(typ, pf, sf)
 		case hasS && !hasP:
 			if typ == typeFractional && fracSatisfied {
@@ -858,6 +874,10 @@ func (e *skelEngine) bestCandidate(skel map[fieldType]skelField) *candidate {
 // requests that numeric month, day, and quarter lengths
 // take the skeleton lengths (see adjustCandidate).
 func (e *skelEngine) adjustedField(typ fieldType, pf, sf skelField, sfAll *skeletonFields, keyLen int, dayMonthTrigger bool) skelField {
+	monthSkelLen := 0
+	if mf, ok := sfAll.fields[typeMonth]; ok {
+		monthSkelLen = mf.len
+	}
 	switch typ {
 	case typeEra:
 		if lengthClass(typ, 'G', sf.len) >= lengthClass(typ, 'G', pf.len) {
@@ -877,9 +897,12 @@ func (e *skelEngine) adjustedField(typ fieldType, pf, sf skelField, sfAll *skele
 		}
 		return skelField{char, length}
 	case typeQuarter:
-		return skelField{sf.char, numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger)}
+		return skelField{sf.char, numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger, monthSkelLen)}
 	case typeMonth:
-		length := numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger)
+		length := numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger, monthSkelLen)
+		if pf.len < sf.len && pf.len != keyLen && sf.len <= 2 {
+			length = sf.len
+		}
 		if pf.char != sf.char && pf.len <= 2 && sf.len <= 2 && keyLen == sf.len && dayMonthTrigger {
 			length = sf.len
 		}
@@ -888,7 +911,7 @@ func (e *skelEngine) adjustedField(typ fieldType, pf, sf skelField, sfAll *skele
 		}
 		return skelField{pf.char, length}
 	case typeDay:
-		return skelField{sf.char, numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger)}
+		return skelField{sf.char, numericAdjustedLen(typ, pf, sf, keyLen, dayMonthTrigger, monthSkelLen)}
 	case typeWeekday:
 		return adjustedWeekday(pf, sf)
 	case typeDayPeriod:
@@ -921,7 +944,7 @@ func (e *skelEngine) adjustedField(typ fieldType, pf, sf skelField, sfAll *skele
 // length of 1 is kept against requests of 3 or more,
 // and a day length follows the skeleton when the
 // month skeleton length differs in a year pattern.
-func numericAdjustedLen(typ fieldType, pf, sf skelField, keyLen int, dayMonthTrigger bool) int {
+func numericAdjustedLen(typ fieldType, pf, sf skelField, keyLen int, dayMonthTrigger bool, monthSkelLen int) int {
 	pc := lengthClass(typ, pf.char, pf.len)
 	sc := lengthClass(typ, sf.char, sf.len)
 	textual := (typ == typeDay && sc == 2) || (typ != typeDay && sc == 2)
@@ -934,8 +957,19 @@ func numericAdjustedLen(typ fieldType, pf, sf skelField, keyLen int, dayMonthTri
 		if typ == typeQuarter && pf.len < 3 {
 			return pf.len
 		}
-		if typ == typeDay && pf.len == 1 {
-			return 1
+		if typ == typeDay {
+			switch {
+			case pf.len >= 3:
+				return sf.len
+			case pf.len == 2 && pf.len != keyLen && monthSkelLen == 2:
+				return sf.len
+			case pf.len == 2:
+				return 2
+			case keyLen == 1 && monthSkelLen == 2:
+				return sf.len
+			default:
+				return 1
+			}
 		}
 		return sf.len
 	case patTextual:
@@ -943,12 +977,12 @@ func numericAdjustedLen(typ fieldType, pf, sf skelField, keyLen int, dayMonthTri
 	}
 	if typ == typeDay {
 		switch {
-		case pf.len == 1 && sf.len >= 3:
-			return 1
+		case sf.len > pf.len && pf.len != keyLen:
+			return sf.len
+		case sf.len < pf.len && pf.len == keyLen:
+			return sf.len
 		case sf.len == 2 && pf.len == 1:
 			return 2
-		case keyLen == pf.len && keyLen != sf.len:
-			return sf.len
 		case dayMonthTrigger:
 			return sf.len
 		default:
@@ -1412,7 +1446,7 @@ func isDateType(typ fieldType) bool {
 // from the date skeleton: wide month and wide weekday
 // select full, wide month long, abbreviated month
 // medium, otherwise short.
-func combineLength(dateSkel, timeSkel map[fieldType]skelField) Style {
+func combineLength(dateSkel map[fieldType]skelField) Style {
 	monthLen := 0
 	if mf, ok := dateSkel[typeMonth]; ok {
 		monthLen = mf.len
@@ -1424,14 +1458,6 @@ func combineLength(dateSkel, timeSkel map[fieldType]skelField) Style {
 		} else if wf.len >= 3 {
 			weekdayLen = wf.len
 		}
-	}
-	if qf, ok := dateSkel[typeQuarter]; ok && qf.len <= 2 {
-		if monthLen < 4 {
-			return Medium
-		}
-	}
-	if _, ok := timeSkel[typeFractional]; ok && monthLen < 4 {
-		return Medium
 	}
 	switch {
 	case monthLen >= 4 && weekdayLen >= 4:
@@ -1520,7 +1546,7 @@ func BestPattern(loc locale.Locale, skeleton string) (string, error) {
 	if timePattern == "" {
 		return datePattern, nil
 	}
-	style := combineLength(dateSkel, timeSkel)
+	style := combineLength(dateSkel)
 	var combining string
 	if style == Full || style == Long {
 		combining = loc.Data().AtTimeFmt[style]
