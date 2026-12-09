@@ -27,133 +27,235 @@ func (s Style) valid() bool { return s >= Full && s <= Short }
 // calendar fields and zone offset are taken from t as
 // given, including its location.
 func (f *Formatter) Format(t time.Time) string {
-	var b strings.Builder
-	f.appendTo(&b, t)
-	return b.String()
+	return string(f.appendFormat(make([]byte, 0, 64), t))
 }
 
 // AppendFormat appends the formatted time to dst.
 func (f *Formatter) AppendFormat(dst []byte, t time.Time) []byte {
-	var b strings.Builder
-	f.appendTo(&b, t)
-	return append(dst, b.String()...)
+	return f.appendFormat(dst, t)
 }
 
-func (f *Formatter) appendTo(b *strings.Builder, t time.Time) {
-	d := f.loc.Data()
-	year, month, day := t.Date()
-	hour, min, sec := t.Clock()
-	era := 1
-	yearOfEra := year
-	if year <= 0 {
-		era = 0
-		yearOfEra = 1 - year
+// formatContext carries the state shared by field
+// handlers while formatting one time value.
+type formatContext struct {
+	f   *Formatter
+	d   *cldrdata.Locale
+	t   time.Time
+	buf []byte
+
+	year      int
+	month     time.Month
+	day       int
+	hour      int
+	min       int
+	sec       int
+	era       int
+	yearOfEra int
+	weekday   int // Sunday = 0
+}
+
+func (c *formatContext) write(s string) {
+	c.buf = append(c.buf, s...)
+}
+
+func (c *formatContext) writeNumber(v, count int, year bool) {
+	c.buf = c.f.appendNumber(c.buf, v, count, year)
+}
+
+// fieldHandler renders one LDML field of the given count
+// into the context buffer.
+type fieldHandler func(c *formatContext, count int)
+
+// numericField describes a numeric field whose rendering
+// differs only in value extraction and year handling.
+type numericField struct {
+	value func(c *formatContext) int
+	year  bool
+}
+
+func numericHandler(nf numericField) fieldHandler {
+	return func(c *formatContext, count int) {
+		c.writeNumber(nf.value(c), count, nf.year)
 	}
-	weekday := int(t.Weekday()) // Sunday = 0
+}
+
+func handleEra(c *formatContext, count int) {
+	switch {
+	case count >= 5:
+		c.write(c.d.ErasNarrow[c.era])
+	case count == 4:
+		c.write(c.d.ErasNames[c.era])
+	default:
+		c.write(c.d.ErasAbbr[c.era])
+	}
+}
+
+func handleWeekYear(c *formatContext, count int) {
+	// The week year is rendered as an extended year:
+	// week year 0 renders as 0, unlike the year-of-era
+	// field y.
+	wy := weekYear(c.year, c.month, c.day, c.d.FirstDay, c.d.MinDays)
+	if wy < 0 {
+		c.write(c.f.minusSign())
+		c.writeNumber(-wy, count, true)
+		return
+	}
+	c.writeNumber(wy, count, true)
+}
+
+func monthHandler(standalone bool) fieldHandler {
+	return func(c *formatContext, count int) {
+		switch {
+		case count >= 5:
+			c.write(monthName(c.d, standalone, 2, int(c.month)-1))
+		case count == 4:
+			c.write(monthName(c.d, standalone, 0, int(c.month)-1))
+		case count == 3:
+			c.write(monthName(c.d, standalone, 1, int(c.month)-1))
+		default:
+			c.writeNumber(int(c.month), count, false)
+		}
+	}
+}
+
+func handleDayName(c *formatContext, count int) {
+	c.write(dayName(c.d, false, dayWidth(count), c.weekday))
+}
+
+func handleLocalWeekday(c *formatContext, count int) {
+	if count <= 2 {
+		c.writeNumber(localWeekday(c.weekday, c.d.FirstDay), count, false)
+		return
+	}
+	c.write(dayName(c.d, false, dayWidth(count), c.weekday))
+}
+
+func handleStandaloneWeekday(c *formatContext, count int) {
+	if count <= 2 {
+		// The numeric standalone weekday is not
+		// zero-padded, unlike other numeric fields.
+		c.writeNumber(localWeekday(c.weekday, c.d.FirstDay), 1, false)
+		return
+	}
+	c.write(dayName(c.d, true, dayWidth(count), c.weekday))
+}
+
+func handleAmPm(c *formatContext, count int) {
+	pm := 0
+	if c.hour >= 12 {
+		pm = 1
+	}
+	switch {
+	case count >= 5:
+		c.write(c.d.DayPeriods[2][pm])
+	case count == 4:
+		c.write(c.d.DayPeriods[0][pm])
+	default:
+		c.write(c.d.DayPeriods[1][pm])
+	}
+}
+
+func handleFlexibleDayPeriod(c *formatContext, count int) {
+	c.write(c.f.dayPeriod(c.hour, count))
+}
+
+func handleFraction(c *formatContext, count int) {
+	c.buf = c.f.appendFraction(c.buf, c.t.Nanosecond(), count)
+}
+
+func handleZoneSpecific(c *formatContext, count int) {
+	c.write(c.f.zoneSpecificName(c.t, count >= 4))
+}
+
+func handleZoneZ(c *formatContext, count int) {
+	c.write(c.f.zoneZ(c.t, count))
+}
+
+func isoHandler(utcZ bool) fieldHandler {
+	return func(c *formatContext, count int) {
+		c.write(zoneISO(c.t, count, utcZ))
+	}
+}
+
+// fieldHandlers dispatches LDML field symbols to their
+// handlers, indexed by field byte.
+var fieldHandlers = [256]fieldHandler{
+	'G': handleEra,
+	'y': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.yearOfEra },
+		year:  true,
+	}),
+	'Y': handleWeekYear,
+	'M': monthHandler(false),
+	'L': monthHandler(true),
+	'd': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.day },
+	}),
+	'D': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.t.YearDay() },
+	}),
+	'E': handleDayName,
+	'e': handleLocalWeekday,
+	'c': handleStandaloneWeekday,
+	'a': handleAmPm,
+	'B': handleFlexibleDayPeriod,
+	'h': numericHandler(numericField{
+		value: func(c *formatContext) int { return (c.hour+11)%12 + 1 },
+	}),
+	'H': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.hour },
+	}),
+	'K': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.hour % 12 },
+	}),
+	'k': numericHandler(numericField{
+		value: func(c *formatContext) int {
+			if c.hour == 0 {
+				return 24
+			}
+			return c.hour
+		},
+	}),
+	'm': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.min },
+	}),
+	's': numericHandler(numericField{
+		value: func(c *formatContext) int { return c.sec },
+	}),
+	'S': handleFraction,
+	'z': handleZoneSpecific,
+	'Z': handleZoneZ,
+	'X': isoHandler(true),
+	'x': isoHandler(false),
+}
+
+func (f *Formatter) appendFormat(dst []byte, t time.Time) []byte {
+	c := formatContext{
+		f:   f,
+		d:   f.loc.Data(),
+		t:   t,
+		buf: dst,
+		era: 1,
+	}
+	c.year, c.month, c.day = t.Date()
+	c.hour, c.min, c.sec = t.Clock()
+	c.yearOfEra = c.year
+	if c.year <= 0 {
+		c.era = 0
+		c.yearOfEra = 1 - c.year
+	}
+	c.weekday = int(t.Weekday())
 
 	for _, p := range f.parts {
 		if p.kind == partLiteral {
-			b.WriteString(p.literal)
+			c.buf = append(c.buf, p.literal...)
 			continue
 		}
-		switch p.field {
-		case 'G':
-			switch {
-			case p.count >= 5:
-				b.WriteString(d.ErasNarrow[era])
-			case p.count == 4:
-				b.WriteString(d.ErasNames[era])
-			default:
-				b.WriteString(d.ErasAbbr[era])
-			}
-		case 'y':
-			b.WriteString(f.number(yearOfEra, p.count, true))
-		case 'Y':
-			// The week year is rendered as an extended
-			// year: week year 0 renders as 0, unlike the
-			// year-of-era field y.
-			wy := weekYear(year, month, day, d.FirstDay, d.MinDays)
-			if wy < 0 {
-				b.WriteString(f.minusSign())
-				b.WriteString(f.number(-wy, p.count, true))
-			} else {
-				b.WriteString(f.number(wy, p.count, true))
-			}
-		case 'M', 'L':
-			standalone := p.field == 'L'
-			switch {
-			case p.count >= 5:
-				b.WriteString(monthName(d, standalone, 2, int(month)-1))
-			case p.count == 4:
-				b.WriteString(monthName(d, standalone, 0, int(month)-1))
-			case p.count == 3:
-				b.WriteString(monthName(d, standalone, 1, int(month)-1))
-			default:
-				b.WriteString(f.number(int(month), p.count, false))
-			}
-		case 'd':
-			b.WriteString(f.number(day, p.count, false))
-		case 'D':
-			b.WriteString(f.number(t.YearDay(), p.count, false))
-		case 'E':
-			b.WriteString(dayName(d, false, dayWidth(p.count), weekday))
-		case 'e':
-			if p.count <= 2 {
-				b.WriteString(f.number(localWeekday(weekday, d.FirstDay), p.count, false))
-			} else {
-				b.WriteString(dayName(d, false, dayWidth(p.count), weekday))
-			}
-		case 'c':
-			if p.count <= 2 {
-				// The numeric standalone weekday is not
-				// zero-padded, unlike other numeric fields.
-				b.WriteString(f.number(localWeekday(weekday, d.FirstDay), 1, false))
-			} else {
-				b.WriteString(dayName(d, true, dayWidth(p.count), weekday))
-			}
-		case 'a':
-			pm := 0
-			if hour >= 12 {
-				pm = 1
-			}
-			switch {
-			case p.count >= 5:
-				b.WriteString(d.DayPeriods[2][pm])
-			case p.count == 4:
-				b.WriteString(d.DayPeriods[0][pm])
-			default:
-				b.WriteString(d.DayPeriods[1][pm])
-			}
-		case 'B':
-			b.WriteString(f.dayPeriod(hour, p.count))
-		case 'h':
-			b.WriteString(f.number((hour+11)%12+1, p.count, false))
-		case 'H':
-			b.WriteString(f.number(hour, p.count, false))
-		case 'K':
-			b.WriteString(f.number(hour%12, p.count, false))
-		case 'k':
-			h := hour
-			if h == 0 {
-				h = 24
-			}
-			b.WriteString(f.number(h, p.count, false))
-		case 'm':
-			b.WriteString(f.number(min, p.count, false))
-		case 's':
-			b.WriteString(f.number(sec, p.count, false))
-		case 'S':
-			b.WriteString(f.fraction(t.Nanosecond(), p.count))
-		case 'z':
-			b.WriteString(f.zoneSpecificName(t, p.count >= 4))
-		case 'Z':
-			b.WriteString(f.zoneZ(t, p.count))
-		case 'X':
-			b.WriteString(zoneISO(t, p.count, true))
-		case 'x':
-			b.WriteString(zoneISO(t, p.count, false))
+		if h := fieldHandlers[p.field]; h != nil {
+			h(&c, p.count)
 		}
 	}
+	return c.buf
 }
 
 // dayPeriod renders the B field: the locale's flexible
@@ -252,29 +354,49 @@ func localWeekday(weekday, firstDay int) int {
 	return (weekday-firstDay+7)%7 + 1
 }
 
-// number renders a non-negative integer zero-padded to
-// count digits (count 1 means no padding), using the
-// locale's digits. For year fields (year=true), count 2
-// renders the two-digit year.
-func (f *Formatter) number(v, count int, year bool) string {
+// appendNumber appends a non-negative integer
+// zero-padded to count digits (count 1 means no
+// padding), using the locale's digits. For year fields
+// (year=true), count 2 renders the two-digit year.
+func (f *Formatter) appendNumber(dst []byte, v, count int, year bool) []byte {
 	if year && count == 2 {
 		v %= 100
 	}
 	s := strconv.Itoa(v)
-	if len(s) < count {
-		s = strings.Repeat("0", count-len(s)) + s
+	for i := len(s); i < count; i++ {
+		dst = f.appendDigits(dst, "0")
 	}
-	return f.digits(s)
+	return f.appendDigits(dst, s)
 }
 
-// fraction renders count fractional-second digits from a
-// nanosecond value, truncating toward zero.
-func (f *Formatter) fraction(ns, count int) string {
+// appendFraction appends count fractional-second digits
+// from a nanosecond value, truncating toward zero.
+func (f *Formatter) appendFraction(dst []byte, ns, count int) []byte {
 	s := fmt.Sprintf("%09d", ns)
 	if count <= 9 {
-		return f.digits(s[:count])
+		return f.appendDigits(dst, s[:count])
 	}
-	return f.digits(s + strings.Repeat("0", count-9))
+	return f.appendDigits(dst, s+strings.Repeat("0", count-9))
+}
+
+// appendDigits appends s with ASCII digits
+// transliterated to the locale's numbering system
+// digits.
+func (f *Formatter) appendDigits(dst []byte, s string) []byte {
+	d := f.loc.Data().Digits
+	if d == "0123456789" {
+		return append(dst, s...)
+	}
+	digits := []rune(d)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			dst = append(dst, string(digits[c-'0'])...)
+		} else {
+			dst = append(dst, c)
+		}
+	}
+	return dst
 }
 
 // digits transliterates ASCII digits to the locale's
