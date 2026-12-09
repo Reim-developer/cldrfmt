@@ -523,9 +523,29 @@ var Skeletons = map[string]SkeletonData{
 		if td == nil {
 			td = dig(timeData, "001")
 		}
+		allowed := str(td, "_allowed")
+		// ICU's allowed hour formats expand a plain
+		// 12-hour cycle into the flexible day-period
+		// form ahead of the plain form when the locale
+		// carries localized flexible day-period names
+		// (a morning name of its own, not the root
+		// one) and a flexible day-period hour format.
+		if _, hasBh := avail["Bh"]; hasBh && !strings.Contains(allowed, "hB") {
+			morning := str(dig(greg, "dayPeriods", "format", "wide"), "morning1")
+			if morning != "" && morning != "in the morning" {
+				toks := strings.Fields(allowed)
+				for i, tok := range toks {
+					if tok == "h" {
+						toks[i] = "hB h"
+						break
+					}
+				}
+				allowed = strings.Join(toks, " ")
+			}
+		}
 		fmt.Fprintf(&b, "\t%s: {\n\t\tAvailableFormats: %s,\n\t\tAppendItems: %s,\n\t\tFieldNames: %s,\n\t\tPreferredHour: %s, AllowedHours: %s,\n\t},\n",
 			q(ld.Tag), strMapLiteral(avail), strMapLiteral(appendItems), strMapLiteral(fieldNames),
-			q(str(td, "_preferred")), q(str(td, "_allowed")))
+			q(str(td, "_preferred")), q(allowed))
 	}
 	b.WriteString("}\n")
 	return writeFile(path, b.String())
