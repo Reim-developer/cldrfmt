@@ -8,12 +8,25 @@ time spans. Formatting follows the LDML pattern language
 
 ## Status
 
-Under development. Date and time formatting is
-implemented for 20 locales (see
-[docs/api.md](docs/api.md)); number formatting,
-relative time, and plural rules are not yet
-implemented. The API is unstable until version 1.0.0;
-breaking changes may occur in any 0.x release.
+Under development. Implemented for 20 locales (see
+[docs/api.md](docs/api.md)):
+
+- date and time formatting from LDML patterns and the
+  four CLDR standard styles, with skeleton matching
+  (`BestPattern`);
+- number formatting: decimal, percent, currency,
+  accounting, scientific, and compact forms from CLDR
+  patterns or compiled LDML patterns;
+- relative time formatting in long, short, and narrow
+  styles;
+- plural rule evaluation for cardinal and ordinal
+  rules.
+
+Formatting output is verified against ICU reference
+behavior. Performance measurements are in
+[performance.md](performance.md). The API is unstable
+until version 1.0.0; breaking changes may occur in any
+0.x release.
 
 ## Installation
 

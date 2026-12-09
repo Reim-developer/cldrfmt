@@ -122,13 +122,124 @@ returns an error.
 
 ## Number formatting
 
-The `number` package is not yet implemented; it
-currently carries package documentation only.
+Package `number` formats numbers according to UTS #35,
+Part 3: LDML number patterns and the standard CLDR
+number formats.
+
+### Construction
+
+| Constructor | Format |
+|---|---|
+| `NewDecimal(loc, opts...)` | locale decimal pattern |
+| `NewPercent(loc, opts...)` | locale percent pattern |
+| `NewCurrency(loc, code, opts...)` | currency pattern for an ISO 4217 code |
+| `NewAccounting(loc, code, opts...)` | accounting pattern (CLDR standard accounting where defined, else the currency pattern) |
+| `NewScientific(loc, opts...)` | locale scientific pattern |
+| `NewCompact(loc, style, opts...)` | compact decimal, `CompactShort` or `CompactLong` |
+| `NewCompactCurrency(loc, style, code, opts...)` | compact currency |
+| `Compile(loc, pattern, opts...)` | an LDML number pattern |
+
+Options: `WithCurrency(code)` selects the currency for
+patterns containing the currency placeholder;
+`WithRoundingMode(mode)` selects the rounding mode
+(`HalfEven`, `HalfUp`, `HalfDown`, `Up`, `Down`,
+`Ceiling`, `Floor`, `Unnecessary`).
+
+Pattern semantics follow UTS #35 Part 3: integer and
+fraction digit bounds (`0`, `#`, and the rounding
+digits `1`–`9`), grouping separators with primary and
+secondary group sizes (including Indian 3-2 grouping)
+and the locale minimum grouping digits, exponent
+notation (`E`), percent (`%`) and per-mille (`‰`)
+scaling, the currency placeholder (`¤` through
+`¤¤¤¤¤`: symbol, ISO code, display name, narrow symbol,
+plural name), negative subpatterns separated by `;`,
+padding (`*`), and quoted literals. Currency fraction
+digits come from CLDR currency data when the pattern
+contains a currency placeholder. Construction validates
+the pattern and options and returns typed errors
+(`PatternError`, `CurrencyError`); formatting is then
+infallible for `float64` input.
+
+### Input forms and precision
+
+| Method | Input | Semantics |
+|---|---|---|
+| `Format(v float64)` | `float64` | digits from the shortest decimal representation of the exact binary value (Java `Double.toString` semantics), then pattern rounding |
+| `FormatDecimal(s string)` | decimal string | exact decimal digits; visible fraction digits preserved for rounding |
+| `FormatInt(v int64)` | `int64` | exact |
+| `FormatBig(x *big.Float)` | `*big.Float` | exact rational value of the binary float |
+
+`AppendFormat` and `AppendFormatDecimal` append to a
+byte slice. `float64` NaN and infinities format with
+the locale NaN and infinity symbols.
+
+Compact formatting selects the magnitude pattern for
+the rounded value, applies the pattern's precision
+rules, and re-selects the magnitude when rounding
+carries into the next magnitude. When the rounded
+scaled value is exactly 1 and CLDR defines an
+exact-count pattern for that magnitude, the exact-count
+pattern is used.
+
+Not supported: `@` significant-digit patterns and
+currency placeholder counts above five return
+`PatternError`. Cash rounding increments are applied
+when CLDR data carries them; CLDR 49.0.0 defines none
+for the supported locales.
 
 ## Relative time
 
-The `relativetime` package is not yet implemented; it
-currently carries package documentation only.
+Package `relativetime` formats relative time spans
+according to UTS #35, Part 4, Section 7.
+
+### Types
+
+| Type | Values |
+|---|---|
+| `Style` | `Long`, `Short`, `Narrow` |
+| `Unit` | `Year`, `Quarter`, `Month`, `Week`, `Day`, `Hour`, `Minute`, `Second` |
+| `Direction` | `Last2`, `Last`, `This`, `Next`, `Next2`, `Plain` |
+
+### Formatting
+
+`New(loc, style)` returns an immutable `Formatter`.
+Package-level `Format`, `FormatNumeric`, and
+`FormatDirectional` use cached formatters.
+
+| Method | Semantics |
+|---|---|
+| `Format(quantity, unit)` | auto form: CLDR relative forms ("yesterday", "today", "tomorrow", and the -2/2 day forms where defined) when the quantity rounds to -2, -1, 0, 1, or 2 at two decimal places; otherwise the numeric pattern |
+| `FormatNumeric(quantity, unit)` | always the numeric pattern; the sign selects past or future |
+| `FormatDirectional(quantity, dir, unit)` | explicit direction with a signed quantity; `Plain` selects the directionless pattern |
+| `FormatAbsolute(dir, unit)` | the relative form for a direction, with a found indicator |
+| `UnitDisplayName(unit)` | the unit display name for the style |
+
+`Append*` variants append to a byte slice. Quantities
+are rounded to at most three fraction digits (half-even,
+on the shortest decimal digits of the `float64` value),
+grouped, and rendered with the locale's digits and
+symbols; the plural category is selected from the
+rounded quantity. Weekday units and capitalization
+contexts are outside the scope of the package. Invalid
+style, unit, or direction values return sentinel
+errors (`ErrInvalidStyle`, `ErrInvalidUnit`,
+`ErrInvalidDirection`).
+
+## Skeleton matching
+
+`datetime.BestPattern(loc, skeleton)` returns the best
+LDML pattern for a skeleton following the UTS #35
+Part 4 skeleton matching algorithm: the skeleton is
+matched against the locale available formats by field
+distance, missing fields are appended with the locale
+append items, and date and time patterns are combined
+with the locale date-time combining pattern. The
+symbols `j`, `J`, and `C` resolve against the locale
+hour-cycle preference. `datetime.CompileSkeleton`
+compiles the best pattern directly. Invalid or
+conflicting skeletons return a `*SkeletonError`.
+Results are cached per locale and skeleton.
 
 ## Plural rules
 
@@ -175,8 +286,13 @@ malformed patterns and invalid locale tags.
 
 ## Conformance
 
-Date and time formatting output is verified against ICU
-reference behavior for the supported locales and the
-field subset specified above. The Gregorian calendar is
-used for every locale, including locales whose CLDR
-default calendar differs (for example th-TH).
+Formatting output is verified against ICU reference
+behavior for the supported locales and the subsets
+specified above: date and time formatting, plural
+category selection, number formatting, relative time
+formatting, and skeleton matching. The Gregorian
+calendar is used for every locale, including locales
+whose CLDR default calendar differs (for example
+th-TH); skeleton matching therefore returns Gregorian
+patterns for th-TH where ICU's default generator
+returns Buddhist-calendar patterns.

@@ -5,6 +5,20 @@ newest first.
 
 ## Unreleased
 
+- Number formatting: decimal, percent, currency,
+  accounting, scientific, and compact formats from CLDR
+  patterns, plus LDML pattern compilation with grouping,
+  rounding modes, currency placeholders, negative
+  subpatterns, and padding. Inputs: `float64`, decimal
+  strings, `int64`, and `*big.Float`.
+- Relative time formatting: long, short, and narrow
+  styles for year through second units, with auto
+  ("yesterday"/"tomorrow") forms and directional forms.
+- Plural rules: cardinal and ordinal category selection
+  from decimal strings and `float64` values, with full
+  UTS #35 operand semantics.
+- Skeleton matching: `BestPattern` and
+  `CompileSkeleton` in the `datetime` package.
 - Locale resolution: BCP 47 parsing with CLDR
   likely-subtag maximization and inheritance for 20
   supported locales.
