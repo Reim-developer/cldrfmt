@@ -334,6 +334,33 @@ func parsePart(s string) (part, int, error) {
 	return p, consumed, nil
 }
 
+// combinePrefix10 adds delta to a decimal prefix
+// type ("10p3" with delta 3 is "10p6"); the empty
+// prefix is 10p0, and a combined exponent of 0 is
+// the empty prefix. Binary prefixes do not combine.
+func combinePrefix10(prefix string, delta int) (string, bool) {
+	exp := 0
+	if prefix != "" {
+		if !strings.HasPrefix(prefix, "10p") {
+			return "", false
+		}
+		n, err := strconv.Atoi(prefix[len("10p"):])
+		if err != nil {
+			return "", false
+		}
+		exp = n
+	}
+	exp += delta
+	if exp == 0 {
+		return "", true
+	}
+	typ := "10p" + strconv.Itoa(exp)
+	if _, ok := prefixNames[typ]; !ok {
+		return "", false
+	}
+	return typ, true
+}
+
 // matchUnit matches a simple catalog unit at the start
 // of s, with an optional attached prefix name. It
 // returns the CLDR identifier, the prefix type, and

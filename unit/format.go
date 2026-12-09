@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Reim-developer/cldrfmt/internal/cldrdata"
 	"github.com/Reim-developer/cldrfmt/locale"
@@ -185,7 +187,7 @@ func (f *Formatter) DisplayName(u Unit) string {
 	if len(u.den) == 0 {
 		return name
 	}
-	denName := f.denominatorName(u, "one")
+	denName := f.denominatorName(u, deriveCategory(f.data.Derivations.PerPlural1, "other"))
 	if f.compound.Per == "" {
 		return name
 	}
@@ -242,18 +244,22 @@ func (f *Formatter) catalogPattern(cldrID, cat string) string {
 
 // formatCompound formats a compound unit measure.
 func (f *Formatter) formatCompound(value float64, number, cat string, u Unit) string {
-	numerator := substituteNumber(f.numeratorPattern(u.num, cat), number)
+	numeratorCat := deriveCategory(f.data.Derivations.PerPlural0, cat)
+	numerator := substituteNumber(f.numeratorPattern(u.num, numeratorCat), number)
 	if len(u.den) == 0 {
 		return numerator
 	}
-	// A single plain denominator with a per-unit
-	// pattern composes through that pattern.
-	if u.constDen == 0 && len(u.den) == 1 && u.den[0].power == 1 && u.den[0].prefix == "" {
-		if per := f.data.Widths[f.width][u.den[0].base].PerPattern; per != "" {
-			return substituteNumber(per, numerator)
+	// A single denominator part naming a catalog unit
+	// with a per-unit pattern composes through that
+	// pattern.
+	if u.constDen == 0 && len(u.den) == 1 {
+		if id, ok := partCatalogAny(u.den[0]); ok {
+			if per := f.data.Widths[f.width][id].PerPattern; per != "" {
+				return substituteNumber(per, numerator)
+			}
 		}
 	}
-	denCat := "one"
+	denCat := deriveCategory(f.data.Derivations.PerPlural1, cat)
 	if u.constDen > 0 {
 		denCat = f.category(f.num.round(float64(u.constDen)))
 	}
@@ -264,41 +270,205 @@ func (f *Formatter) formatCompound(value float64, number, cat string, u Unit) st
 	return applyPerPattern(f.compound.Per, numerator, denName)
 }
 
+// deriveCategory applies a CLDR plural derivation
+// rule: "one" selects the one category, "compound"
+// selects the compound's category.
+func deriveCategory(rule, compoundCat string) string {
+	if rule == "one" {
+		return "one"
+	}
+	return compoundCat
+}
+
+// partCategories returns the plural category of each
+// part of a times compound at the compound category,
+// folding the binary derivation rules from the left:
+// part i takes derive0 of the running category (the
+// final part takes derive1), and the running
+// category advances by derive1.
+func (f *Formatter) partCategories(parts []part, compoundCat string) []string {
+	cats := make([]string, len(parts))
+	current := compoundCat
+	for i := range parts {
+		if i == len(parts)-1 {
+			cats[i] = deriveCategory(f.data.Derivations.TimesPlural1, current)
+		} else {
+			cats[i] = deriveCategory(f.data.Derivations.TimesPlural0, current)
+			current = deriveCategory(f.data.Derivations.TimesPlural1, current)
+		}
+	}
+	return cats
+}
+
 // numeratorPattern builds the unit pattern for the
-// numerator parts at the plural category.
+// numerator parts at the compound category. The
+// placeholder position and joiner character come
+// from the first part, in processing order, whose
+// base unit carries a pattern for the category, as
+// ICU derives them.
 func (f *Formatter) numeratorPattern(parts []part, cat string) string {
 	if len(parts) == 1 {
 		return f.partPattern(parts[0], cat)
 	}
-	// Times compound: the final part's pattern carries
-	// the assembled name.
-	last := parts[len(parts)-1]
-	pattern := f.partPattern(last, cat)
 	name := f.assembleName(parts, cat)
-	return replaceName(pattern, name)
+	pos, joiner := f.placeholder(parts, cat)
+	return joinPattern(pos, joiner, name)
 }
 
-// partPattern returns the pattern for one part at the
-// plural category, with prefix and power name
-// transforms applied.
+// placeholder positions in a unit pattern.
+const (
+	posNone = iota
+	posBeginning
+	posEnd
+	posMiddle
+)
+
+// effectivePart returns the part as ICU composes it
+// inside a times compound: a kilogram part becomes
+// a gram part with the kilo prefix, so composition
+// applies the prefix pattern to the gram name. A
+// part that is the whole side keeps its catalog
+// representation.
+func effectivePart(p part, inTimes bool) part {
+	if inTimes && p.base == "mass-kilogram" {
+		if combined, ok := combinePrefix10(p.prefix, 3); ok {
+			p.base = "mass-gram"
+			p.prefix = combined
+		}
+	}
+	return p
+}
+
+// partPlurals returns each part's derived plural
+// with the compound category left symbolic: "one"
+// when the derivation fixes the part's category, ""
+// when the part takes the compound's category.
+func (f *Formatter) partPlurals(parts []part) []string {
+	plurals := make([]string, len(parts))
+	derive := func(rule, current string) string {
+		if rule == "one" {
+			return "one"
+		}
+		return current
+	}
+	current := ""
+	for i := range parts {
+		if i == len(parts)-1 {
+			plurals[i] = derive(f.data.Derivations.TimesPlural1, current)
+		} else {
+			plurals[i] = derive(f.data.Derivations.TimesPlural0, current)
+			current = derive(f.data.Derivations.TimesPlural1, current)
+		}
+	}
+	return plurals
+}
+
+// placeholder derives the placeholder position and
+// joiner character for a times compound at the
+// category: parts and categories are scanned in
+// ICU's order (parts left to right; categories zero,
+// one, two, few, many, other), and the first part
+// whose base unit carries a pattern for a category
+// fixes that category's position, extracted from
+// the part's pattern at its derived category (the
+// scanned category when the derivation leaves it to
+// the compound). The joiner is the last one fixed
+// by that scan.
+func (f *Formatter) placeholder(parts []part, cat string) (int, rune) {
+	plurals := f.partPlurals(parts)
+	positions := map[string]int{}
+	var joiner rune
+	for i, p := range parts {
+		p = effectivePart(p, true)
+		patterns := f.data.Widths[f.width][p.base].Patterns
+		for _, c := range pluralCategoryOrder {
+			if _, done := positions[c]; done {
+				continue
+			}
+			if _, ok := patterns[c]; !ok {
+				continue
+			}
+			extractCat := plurals[i]
+			if extractCat == "" {
+				extractCat = c
+			}
+			_, pos, j := extractCore(f.patternFor(p.base, extractCat))
+			positions[c] = pos
+			joiner = j
+		}
+	}
+	if pos, ok := positions[cat]; ok {
+		return pos, joiner
+	}
+	return positions["other"], joiner
+}
+
+// pluralCategoryOrder is the category scan order ICU
+// uses when deriving compound patterns.
+var pluralCategoryOrder = []string{"zero", "one", "two", "few", "many", "other"}
+
+// joinPattern builds a unit pattern from a unit name
+// and the placeholder position and joiner character.
+func joinPattern(pos int, joiner rune, name string) string {
+	j := ""
+	if joiner != 0 {
+		j = string(joiner)
+	}
+	switch pos {
+	case posBeginning:
+		return "{0}" + j + name
+	case posEnd:
+		return name + j + "{0}"
+	default:
+		return name
+	}
+}
+
+// partCatalogAny reports the catalog unit a part
+// names as a whole (base, prefix, and power
+// together), if the catalog defines one: a meter
+// part with power 2 names square-meter.
+func partCatalogAny(p part) (string, bool) {
+	id, ok := cldrdata.UnitSubtypes[partIdentifier(p, true)]
+	return id, ok
+}
+
+// partPattern returns the pattern for one part at
+// the part's compound category, for a part that is
+// the whole numerator: a powered part naming a
+// catalog unit uses that unit's pattern; other parts
+// compose from the base unit's pattern, with the
+// transformed name joined at the pattern's
+// placeholder position.
 func (f *Formatter) partPattern(p part, cat string) string {
-	pattern := f.catalogPattern(p.base, cat)
+	if p.power != 1 {
+		if id, ok := partCatalogAny(p); ok {
+			return f.catalogPattern(id, cat)
+		}
+	}
+	pattern := f.catalogPattern(p.base, f.baseCategory(p, cat))
 	if p.prefix == "" && p.power == 1 {
 		return pattern
 	}
-	name := extractName(pattern)
-	name = f.transformName(name, p, cat)
-	return replaceName(pattern, name)
+	core, pos, joiner := extractCore(pattern)
+	if pos == posMiddle {
+		return replaceName(pattern, f.transformName(extractName(pattern), p, cat))
+	}
+	return joinPattern(pos, joiner, f.transformName(core, p, cat))
 }
 
 // assembleName builds the compound unit name for the
-// parts: non-final parts use the "one" category name,
-// the final part uses cat, joined by the times
-// pattern.
-func (f *Formatter) assembleName(parts []part, cat string) string {
-	name := f.partName(parts[0], partCategory(parts, 0, cat))
+// parts at the compound category, each part
+// inflected at its derived category, joined by the
+// times pattern. A powered part uses its catalog
+// name only when it is the whole side; inside a
+// times compound it composes, as ICU composes it.
+func (f *Formatter) assembleName(parts []part, compoundCat string) string {
+	cats := f.partCategories(parts, compoundCat)
+	catalogOK := len(parts) == 1
+	name := f.partName(effectivePart(parts[0], !catalogOK), cats[0], catalogOK)
 	for i := 1; i < len(parts); i++ {
-		next := f.partName(parts[i], partCategory(parts, i, cat))
+		next := f.partName(effectivePart(parts[i], true), cats[i], catalogOK)
 		if f.compound.Times != "" {
 			name = applyPerPattern(f.compound.Times, name, next)
 		} else {
@@ -308,51 +478,134 @@ func (f *Formatter) assembleName(parts []part, cat string) string {
 	return name
 }
 
-func partCategory(parts []part, i int, cat string) string {
-	if i == len(parts)-1 {
-		return cat
+// partName returns the unit name of one part at the
+// part's compound category: the catalog name when a
+// powered part names a catalog unit and catalogOK
+// holds, otherwise the composed name.
+func (f *Formatter) partName(p part, cat string, catalogOK bool) string {
+	if catalogOK && p.power != 1 {
+		if id, ok := partCatalogAny(p); ok {
+			core, _, _ := extractCore(f.patternFor(id, cat))
+			return core
+		}
 	}
-	return "one"
+	core, pos, _ := extractCore(f.catalogPattern(p.base, f.baseCategory(p, cat)))
+	if pos == posMiddle {
+		core = extractName(f.catalogPattern(p.base, f.baseCategory(p, cat)))
+	}
+	return f.transformName(core, p, cat)
 }
 
-// partName returns the transformed unit name of one
-// part at the plural category.
-func (f *Formatter) partName(p part, cat string) string {
-	name := extractName(f.catalogPattern(p.base, cat))
-	return f.transformName(name, p, cat)
+// baseCategory derives the base unit's plural
+// category from the part's compound category through
+// the power and prefix derivation rules (the base
+// unit is component 1 of both structures).
+func (f *Formatter) baseCategory(p part, cat string) string {
+	bc := cat
+	if p.power != 1 {
+		bc = deriveCategory(f.data.Derivations.PowerPlural1, bc)
+	}
+	if p.prefix != "" {
+		bc = deriveCategory(f.data.Derivations.PrefixPlural1, bc)
+	}
+	return bc
 }
 
-// transformName applies the prefix and power patterns
-// to a unit name.
+// transformName applies the prefix and power
+// patterns to a unit name. At Long width the name is
+// lowercased before each application, as ICU does.
+// The power pattern is selected by the part's
+// category and the base unit's gender.
 func (f *Formatter) transformName(name string, p part, cat string) string {
 	if p.prefix != "" {
 		if pat, ok := f.compound.Prefixes[p.prefix]; ok && pat != "" {
-			name = substituteNumber(pat, name)
+			name = substituteNumber(pat, f.lowerName(name))
 		}
 	}
-	switch p.power {
-	case 2:
-		name = substituteNumber(f.powerPattern(f.compound.Power2, cat), name)
-	case 3:
-		name = substituteNumber(f.powerPattern(f.compound.Power3, cat), name)
+	if p.power != 1 {
+		m := f.compound.Power2
+		if p.power == 3 {
+			m = f.compound.Power3
+		}
+		gender := f.data.Widths[f.width][p.base].Gender
+		if pat := powerPattern(m, cat, gender); pat != "" {
+			name = substituteNumber(pat, f.lowerName(name))
+		}
 	}
 	return name
 }
 
-func (f *Formatter) powerPattern(m map[string]string, cat string) string {
-	if p, ok := m[cat]; ok {
-		return p
+// lowerName lowercases a unit name at Long width;
+// at other widths the name is unchanged.
+func (f *Formatter) lowerName(name string) string {
+	if f.width != Long {
+		return name
 	}
-	if p, ok := m["other"]; ok {
-		return p
+	switch f.loc.Language() {
+	case "tr", "az":
+		return strings.ToLowerSpecial(unicode.TurkishCase, name)
 	}
-	return m[""]
+	return strings.ToLower(name)
+}
+
+// powerPattern selects a power pattern by category
+// and gender, falling back to the ungendered and
+// other forms.
+func powerPattern(m map[string]string, cat, gender string) string {
+	keys := []string{cat, "other", ""}
+	if gender != "" {
+		keys = []string{
+			cat + "\x00" + gender,
+			cat,
+			"other\x00" + gender,
+			"other",
+			"\x00" + gender,
+			"",
+		}
+	}
+	for _, key := range keys {
+		if s, ok := m[key]; ok {
+			return s
+		}
+	}
+	return ""
+}
+
+// extractCore splits a unit pattern into its core
+// unit name, placeholder position, and joiner
+// character, mirroring ICU's extraction: a pattern
+// starting with "{0}" has the placeholder at the
+// beginning, a pattern ending with "{0}" at the end,
+// and a space character adjacent to the placeholder
+// is the joiner.
+func extractCore(pattern string) (core string, pos int, joiner rune) {
+	if strings.HasPrefix(pattern, "{0}") {
+		rest := pattern[3:]
+		if rest != "" {
+			if r, size := utf8.DecodeRuneInString(rest); unicode.IsSpace(r) {
+				return rest[size:], posBeginning, r
+			}
+		}
+		return rest, posBeginning, 0
+	}
+	if strings.HasSuffix(pattern, "{0}") {
+		rest := pattern[:len(pattern)-3]
+		if rest != "" {
+			if r, size := utf8.DecodeLastRuneInString(rest); unicode.IsSpace(r) {
+				return rest[:len(rest)-size], posEnd, r
+			}
+		}
+		return rest, posEnd, 0
+	}
+	if strings.Contains(pattern, "{0}") {
+		return pattern, posMiddle, 0
+	}
+	return pattern, posNone, 0
 }
 
 // denominatorName builds the denominator name: the
-// parts assembled with the given category on the
-// final part, prefixed by the constant denominator
-// when present.
+// parts assembled at the denominator category,
+// prefixed by the constant denominator when present.
 func (f *Formatter) denominatorName(u Unit, cat string) string {
 	name := f.assembleName(u.den, cat)
 	if u.constDen > 0 {
@@ -362,30 +615,42 @@ func (f *Formatter) denominatorName(u Unit, cat string) string {
 }
 
 // extractName extracts the unit name from a unit
-// pattern: the text after the "{0}" placeholder,
-// trimmed. A pattern without a placeholder is its
-// own name.
+// pattern: the pattern text around the placeholder.
+// A pattern without a placeholder is its own name.
 func extractName(pattern string) string {
 	i := strings.Index(pattern, "{0}")
 	if i < 0 {
 		return strings.TrimSpace(pattern)
 	}
-	return strings.TrimSpace(pattern[i+len("{0}"):])
+	pre := strings.TrimSpace(pattern[:i])
+	suf := strings.TrimSpace(pattern[i+3:])
+	switch {
+	case pre != "" && suf != "":
+		return pre + " " + suf
+	case suf != "":
+		return suf
+	default:
+		return pre
+	}
 }
 
-// replaceName replaces the unit name in a pattern
-// with the transformed name.
+// replaceName substitutes a new unit name into a
+// unit pattern, preserving the placeholder position
+// and spacing. A placeholder-less pattern carries no
+// number; the result is the name alone.
 func replaceName(pattern, name string) string {
 	i := strings.Index(pattern, "{0}")
 	if i < 0 {
 		return name
 	}
-	suffix := pattern[i+len("{0}"):]
-	old := strings.TrimSpace(suffix)
-	if old == "" {
-		return pattern + name
+	pre, suf := pattern[:i], pattern[i+3:]
+	if trimmed := strings.TrimSpace(suf); trimmed != "" {
+		return pre + "{0}" + strings.Replace(suf, trimmed, name, 1)
 	}
-	return pattern[:i+len("{0}")] + strings.Replace(suffix, old, name, 1)
+	if trimmed := strings.TrimSpace(pre); trimmed != "" {
+		return strings.Replace(pre, trimmed, name, 1) + "{0}"
+	}
+	return pattern + name
 }
 
 // substituteNumber replaces the "{0}" placeholder of
