@@ -32,8 +32,11 @@ func TestRegression076LocaleMinusSign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Year() != -44 {
-		t.Errorf("ar-EG Parse(U+2212 44) year = %d; want -44", got.Year())
+	// The hybrid Gregorian calendar resolves year
+	// -44 to the instant whose proleptic year is -45
+	// (Julian -44-01-01), as in ICU.
+	if got.Year() != -45 {
+		t.Errorf("ar-EG Parse(U+2212 44) year = %d; want -45", got.Year())
 	}
 	en, err := datetime.Compile(locale.MustParse("en-US"), "y")
 	if err != nil {
@@ -43,7 +46,7 @@ func TestRegression076LocaleMinusSign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Year() != -44 {
-		t.Errorf("en-US Parse(-44) year = %d; want -44", got.Year())
+	if got.Year() != -45 {
+		t.Errorf("en-US Parse(-44) year = %d; want -45", got.Year())
 	}
 }

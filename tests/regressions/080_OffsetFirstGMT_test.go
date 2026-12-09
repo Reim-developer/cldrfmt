@@ -25,7 +25,7 @@ import (
 )
 
 func TestRegression080OffsetFirstGMT(t *testing.T) {
-	fa, err := datetime.Compile(locale.MustParse("fa-IR"), "yyyy-MM-dd HH:mm z")
+	fa, err := datetime.Compile(locale.MustParse("fa-IR-u-ca-gregory"), "yyyy-MM-dd HH:mm z")
 	if err != nil {
 		t.Fatal(err)
 	}
