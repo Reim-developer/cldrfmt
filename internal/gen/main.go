@@ -46,6 +46,15 @@ var supportedLocales = []string{
 	"es-ES", "it-IT", "pt-BR", "ru-RU", "uk-UA",
 	"pl-PL", "nl-NL", "sv-SE", "ja-JP", "ko-KR",
 	"zh-CN", "zh-TW", "ar-EG", "hi-IN", "th-TH",
+	"id-ID", "ms-MY", "fil-PH", "bn-BD", "ur-PK",
+	"fa-IR", "tr-TR", "el-GR", "cs-CZ", "da-DK",
+	"fi-FI", "nb-NO", "hu-HU", "ro-RO", "bg-BG",
+	"hr-HR", "sk-SK", "sl-SI", "lt-LT", "lv-LV",
+	"et-EE", "sr-RS", "he-IL", "sw-KE", "am-ET",
+	"ne-NP", "si-LK", "km-KH", "lo-LA", "my-MM",
+	"ka-GE", "az-AZ", "kk-KZ", "uz-UZ", "mn-MN",
+	"ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN",
+	"pa-IN", "gu-IN", "or-IN", "as-IN",
 }
 
 func main() {

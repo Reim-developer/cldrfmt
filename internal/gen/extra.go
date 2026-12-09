@@ -244,7 +244,15 @@ var CurrencyFractions = map[string]CurrencyFraction{
 			q(patternOf(sci, "standard")))
 		fmt.Fprintf(&b, "\t\tCompactShort: %s,\n", compactLiteral(dig(dec, "short", "decimalFormat")))
 		fmt.Fprintf(&b, "\t\tCompactLong: %s,\n", compactLiteral(dig(dec, "long", "decimalFormat")))
-		fmt.Fprintf(&b, "\t\tCurrencyCompact: %s,\n", compactLiteral(dig(cur, "short", "currencyFormat")))
+		// Currency compact patterns may exist only
+		// under the latn numbering system (ar carries
+		// them there while its default system is arab);
+		// fall back to the latn table.
+		curShort := dig(cur, "short", "standard")
+		if len(curShort) == 0 && sys != "latn" {
+			curShort = dig(nums, "currencyFormats-numberSystem-latn", "short", "standard")
+		}
+		fmt.Fprintf(&b, "\t\tCurrencyCompact: %s,\n", compactLiteral(curShort))
 		fmt.Fprintf(&b, "\t\tMinGroupingDigits: %d, DefaultCurrency: %s,\n", minGroup, q(defCur))
 		spacing := dig(cur, "currencySpacing")
 		fmt.Fprintf(&b, "\t\tCurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: %s, BeforeSurroundingMatch: %s, BeforeInsert: %s, AfterCurrencyMatch: %s, AfterSurroundingMatch: %s, AfterInsert: %s},\n",
@@ -309,10 +317,15 @@ func compactLiteral(m map[string]any) string {
 		var cells []string
 		// The exact-count key "1" (CLDR count-1, for
 		// example French "mille") precedes the plural
-		// categories.
+		// categories. Currency compact patterns also
+		// carry alphaNextToNumber variants, keyed with
+		// an "-alpha" suffix.
 		for _, cat := range append([]string{"1"}, pluralCategories...) {
 			if s, ok := byMag[mag][cat]; ok {
 				cells = append(cells, fmt.Sprintf("%s: %s", q(cat), q(s)))
+			}
+			if s, ok := byMag[mag][cat+"-alt-alphaNextToNumber"]; ok {
+				cells = append(cells, fmt.Sprintf("%s: %s", q(cat+"-alpha"), q(s)))
 			}
 		}
 		rows = append(rows, fmt.Sprintf("%s: {%s}", q(mag), strings.Join(cells, ", ")))

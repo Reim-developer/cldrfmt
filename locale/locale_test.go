@@ -62,8 +62,8 @@ func TestParseErrors(t *testing.T) {
 
 func TestSupported(t *testing.T) {
 	got := locale.Supported()
-	if len(got) != 20 {
-		t.Fatalf("Supported() returned %d locales, want 20", len(got))
+	if len(got) != 64 {
+		t.Fatalf("Supported() returned %d locales, want 64", len(got))
 	}
 	for i := 1; i < len(got); i++ {
 		if got[i-1] >= got[i] {

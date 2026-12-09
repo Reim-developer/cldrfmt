@@ -95,4 +95,180 @@ var Plurals = map[string]PluralRules{
 		Cardinal: map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
 		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
 	},
+	"id-ID": {
+		Cardinal: map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ms-MY": {
+		Cardinal: map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"fil-PH": {
+		Cardinal: map[string]string{"one": "v = 0 and i = 1,2,3 or v = 0 and i % 10 != 4,6,9 or v != 0 and f % 10 != 4,6,9 @integer 0~3, 5, 7, 8, 10~13, 15, 17, 18, 20, 21, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.3, 0.5, 0.7, 0.8, 1.0~1.3, 1.5, 1.7, 1.8, 2.0, 2.1, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …", "other": " @integer 4, 6, 9, 14, 16, 19, 24, 26, 104, 1004, … @decimal 0.4, 0.6, 0.9, 1.4, 1.6, 1.9, 2.4, 2.6, 10.4, 100.4, 1000.4, …"},
+		Ordinal:  map[string]string{"one": "n = 1 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"bn-BD": {
+		Cardinal: map[string]string{"one": "i = 0 or n = 1 @integer 0, 1 @decimal 0.0~1.0, 0.00~0.04", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.1~2.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1,5,7,8,9,10 @integer 1, 5, 7~10", "two": "n = 2,3 @integer 2, 3", "few": "n = 4 @integer 4", "many": "n = 6 @integer 6", "other": " @integer 0, 11~25, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ur-PK": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"fa-IR": {
+		Cardinal: map[string]string{"one": "i = 0 or n = 1 @integer 0, 1 @decimal 0.0~1.0, 0.00~0.04", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.1~2.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"tr-TR": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"el-GR": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"cs-CZ": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "few": "i = 2..4 and v = 0 @integer 2~4", "many": "v != 0   @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"da-DK": {
+		Cardinal: map[string]string{"one": "n = 1 or t != 0 and i = 0,1 @integer 1 @decimal 0.1~1.6", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0, 2.0~3.4, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"fi-FI": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"nb-NO": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"hu-HU": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1,5 @integer 1, 5", "other": " @integer 0, 2~4, 6~17, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ro-RO": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "few": "v != 0 or n = 0 or n != 1 and n % 100 = 1..19 @integer 0, 2~16, 101, 1001, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …", "other": " @integer 20~35, 100, 1000, 10000, 100000, 1000000, …"},
+		Ordinal:  map[string]string{"one": "n = 1 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"bg-BG": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "i % 10 = 1 and i % 100 != 11 @integer 1, 21, 31, 41, 51, 61, 71, 81, 101, 1001, …", "two": "i % 10 = 2 and i % 100 != 12 @integer 2, 22, 32, 42, 52, 62, 72, 82, 102, 1002, …", "few": "i % 10 = 3,4 and i % 100 != 13,14 @integer 3, 4, 23, 24, 33, 34, 43, 44, 53, 54, 63, 64, 73, 74, 83, 84, 103, 1003, …", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"hr-HR": {
+		Cardinal: map[string]string{"one": "v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11 @integer 1, 21, 31, 41, 51, 61, 71, 81, 101, 1001, … @decimal 0.1, 1.1, 2.1, 3.1, 4.1, 5.1, 6.1, 7.1, 10.1, 100.1, 1000.1, …", "few": "v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14 @integer 2~4, 22~24, 32~34, 42~44, 52~54, 62, 102, 1002, … @decimal 0.2~0.4, 1.2~1.4, 2.2~2.4, 3.2~3.4, 4.2~4.4, 5.2, 10.2, 100.2, 1000.2, …", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0, 0.5~1.0, 1.5~2.0, 2.5~2.7, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"sk-SK": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "few": "i = 2..4 and v = 0 @integer 2~4", "many": "v != 0   @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"sl-SI": {
+		Cardinal: map[string]string{"one": "v = 0 and i % 100 = 1 @integer 1, 101, 201, 301, 401, 501, 601, 701, 1001, …", "two": "v = 0 and i % 100 = 2 @integer 2, 102, 202, 302, 402, 502, 602, 702, 1002, …", "few": "v = 0 and i % 100 = 3..4 or v != 0 @integer 3, 4, 103, 104, 203, 204, 303, 304, 403, 404, 503, 504, 603, 604, 703, 704, 1003, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"lt-LT": {
+		Cardinal: map[string]string{"one": "n % 10 = 1 and n % 100 != 11..19 @integer 1, 21, 31, 41, 51, 61, 71, 81, 101, 1001, … @decimal 1.0, 21.0, 31.0, 41.0, 51.0, 61.0, 71.0, 81.0, 101.0, 1001.0, …", "few": "n % 10 = 2..9 and n % 100 != 11..19 @integer 2~9, 22~29, 102, 1002, … @decimal 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 22.0, 102.0, 1002.0, …", "many": "f != 0   @decimal 0.1~0.9, 1.1~1.7, 10.1, 100.1, 1000.1, …", "other": " @integer 0, 10~20, 30, 40, 50, 60, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"lv-LV": {
+		Cardinal: map[string]string{"zero": "n % 10 = 0 or n % 100 = 11..19 or v = 2 and f % 100 = 11..19 @integer 0, 10~20, 30, 40, 50, 60, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …", "one": "n % 10 = 1 and n % 100 != 11 or v = 2 and f % 10 = 1 and f % 100 != 11 or v != 2 and f % 10 = 1 @integer 1, 21, 31, 41, 51, 61, 71, 81, 101, 1001, … @decimal 0.1, 1.0, 1.1, 2.1, 3.1, 4.1, 5.1, 6.1, 7.1, 10.1, 100.1, 1000.1, …", "other": " @integer 2~9, 22~29, 102, 1002, … @decimal 0.2~0.9, 1.2~1.9, 10.2, 100.2, 1000.2, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"et-EE": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"sr-RS": {
+		Cardinal: map[string]string{"one": "v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11 @integer 1, 21, 31, 41, 51, 61, 71, 81, 101, 1001, … @decimal 0.1, 1.1, 2.1, 3.1, 4.1, 5.1, 6.1, 7.1, 10.1, 100.1, 1000.1, …", "few": "v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14 @integer 2~4, 22~24, 32~34, 42~44, 52~54, 62, 102, 1002, … @decimal 0.2~0.4, 1.2~1.4, 2.2~2.4, 3.2~3.4, 4.2~4.4, 5.2, 10.2, 100.2, 1000.2, …", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0, 0.5~1.0, 1.5~2.0, 2.5~2.7, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"he-IL": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 or i = 0 and v != 0 @integer 1 @decimal 0.0~0.9, 0.00~0.05", "two": "i = 2 and v = 0 @integer 2", "other": " @integer 0, 3~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.0~2.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"sw-KE": {
+		Cardinal: map[string]string{"one": "i = 1 and v = 0 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"am-ET": {
+		Cardinal: map[string]string{"one": "i = 0 or n = 1 @integer 0, 1 @decimal 0.0~1.0, 0.00~0.04", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.1~2.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ne-NP": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1..4 @integer 1~4", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"si-LK": {
+		Cardinal: map[string]string{"one": "n = 0,1 or i = 0 and f = 1 @integer 0, 1 @decimal 0.0, 0.1, 1.0, 0.00, 0.01, 1.00, 0.000, 0.001, 1.000, 0.0000, 0.0001, 1.0000", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 0.2~0.9, 1.1~1.8, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"km-KH": {
+		Cardinal: map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"lo-LA": {
+		Cardinal: map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1 @integer 1", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"my-MM": {
+		Cardinal: map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ka-GE": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "i = 1 @integer 1", "many": "i = 0 or i % 100 = 2..20,40,60,80 @integer 0, 2~16, 102, 1002, …", "other": " @integer 21~36, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"az-AZ": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "i % 10 = 1,2,5,7,8 or i % 100 = 20,50,70,80 @integer 1, 2, 5, 7, 8, 11, 12, 15, 17, 18, 20~22, 25, 101, 1001, …", "few": "i % 10 = 3,4 or i % 1000 = 100,200,300,400,500,600,700,800,900 @integer 3, 4, 13, 14, 23, 24, 33, 34, 43, 44, 53, 54, 63, 64, 73, 74, 100, 1003, …", "many": "i = 0 or i % 10 = 6 or i % 100 = 40,60,90 @integer 0, 6, 16, 26, 36, 40, 46, 56, 106, 1006, …", "other": " @integer 9, 10, 19, 29, 30, 39, 49, 59, 69, 79, 109, 1000, 10000, 100000, 1000000, …"},
+	},
+	"kk-KZ": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"many": "n % 10 = 6 or n % 10 = 9 or n % 10 = 0 and n != 0 @integer 6, 9, 10, 16, 19, 20, 26, 29, 30, 36, 39, 40, 100, 1000, 10000, 100000, 1000000, …", "other": " @integer 0~5, 7, 8, 11~15, 17, 18, 21, 101, 1001, …"},
+	},
+	"uz-UZ": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"mn-MN": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ta-IN": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"te-IN": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"kn-IN": {
+		Cardinal: map[string]string{"one": "i = 0 or n = 1 @integer 0, 1 @decimal 0.0~1.0, 0.00~0.04", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.1~2.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"ml-IN": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"mr-IN": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1 @integer 1", "two": "n = 2,3 @integer 2, 3", "few": "n = 4 @integer 4", "other": " @integer 0, 5~19, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"pa-IN": {
+		Cardinal: map[string]string{"one": "n = 0..1 @integer 0, 1 @decimal 0.0, 1.0, 0.00, 1.00, 0.000, 1.000, 0.0000, 1.0000", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 0.1~0.9, 1.1~1.7, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"other": " @integer 0~15, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"gu-IN": {
+		Cardinal: map[string]string{"one": "i = 0 or n = 1 @integer 0, 1 @decimal 0.0~1.0, 0.00~0.04", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.1~2.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1 @integer 1", "two": "n = 2,3 @integer 2, 3", "few": "n = 4 @integer 4", "many": "n = 6 @integer 6", "other": " @integer 0, 5, 7~20, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"or-IN": {
+		Cardinal: map[string]string{"one": "n = 1 @integer 1 @decimal 1.0, 1.00, 1.000, 1.0000", "other": " @integer 0, 2~16, 100, 1000, 10000, 100000, 1000000, … @decimal 0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1,5,7..9 @integer 1, 5, 7~9", "two": "n = 2,3 @integer 2, 3", "few": "n = 4 @integer 4", "many": "n = 6 @integer 6", "other": " @integer 0, 10~24, 100, 1000, 10000, 100000, 1000000, …"},
+	},
+	"as-IN": {
+		Cardinal: map[string]string{"one": "i = 0 or n = 1 @integer 0, 1 @decimal 0.0~1.0, 0.00~0.04", "other": " @integer 2~17, 100, 1000, 10000, 100000, 1000000, … @decimal 1.1~2.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …"},
+		Ordinal:  map[string]string{"one": "n = 1,5,7,8,9,10 @integer 1, 5, 7~10", "two": "n = 2,3 @integer 2, 3", "few": "n = 4 @integer 4", "many": "n = 6 @integer 6", "other": " @integer 0, 11~25, 100, 1000, 10000, 100000, 1000000, …"},
+	},
 }
