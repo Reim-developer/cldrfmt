@@ -41,7 +41,7 @@ type part struct {
 
 // supportedFields is the set of LDML date field symbols
 // (UTS #35, Part 4) this package implements.
-const supportedFields = "GyYMLdDEecahHKkmsSzZXx"
+const supportedFields = "GyYMLdDEecahHKkmsSzZXxB"
 
 func isSupportedField(c byte) bool {
 	return strings.IndexByte(supportedFields, c) >= 0
@@ -125,8 +125,8 @@ type Formatter struct {
 
 // Compile compiles an LDML date pattern (UTS #35, Part 4)
 // for the locale. Supported field symbols are G, y, Y, M,
-// L, d, D, E, e, c, a, h, H, K, k, m, s, S, z, Z, X, and
-// x; quoted text is literal. Malformed patterns and
+// L, d, D, E, e, c, a, B, h, H, K, k, m, s, S, z, Z, X,
+// and x; quoted text is literal. Malformed patterns and
 // unsupported fields return a *PatternError.
 func Compile(loc locale.Locale, pattern string) (*Formatter, error) {
 	if !loc.Valid() {

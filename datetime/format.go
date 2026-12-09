@@ -69,11 +69,16 @@ func (f *Formatter) appendTo(b *strings.Builder, t time.Time) {
 		case 'y':
 			b.WriteString(f.number(yearOfEra, p.count, true))
 		case 'Y':
+			// The week year is rendered as an extended
+			// year: week year 0 renders as 0, unlike the
+			// year-of-era field y.
 			wy := weekYear(year, month, day, d.FirstDay, d.MinDays)
-			if wy <= 0 {
-				wy = 1 - wy
+			if wy < 0 {
+				b.WriteString(f.minusSign())
+				b.WriteString(f.number(-wy, p.count, true))
+			} else {
+				b.WriteString(f.number(wy, p.count, true))
 			}
-			b.WriteString(f.number(wy, p.count, true))
 		case 'M', 'L':
 			standalone := p.field == 'L'
 			switch {
@@ -100,7 +105,9 @@ func (f *Formatter) appendTo(b *strings.Builder, t time.Time) {
 			}
 		case 'c':
 			if p.count <= 2 {
-				b.WriteString(f.number(localWeekday(weekday, d.FirstDay), p.count, false))
+				// The numeric standalone weekday is not
+				// zero-padded, unlike other numeric fields.
+				b.WriteString(f.number(localWeekday(weekday, d.FirstDay), 1, false))
 			} else {
 				b.WriteString(dayName(d, true, dayWidth(p.count), weekday))
 			}
@@ -117,6 +124,8 @@ func (f *Formatter) appendTo(b *strings.Builder, t time.Time) {
 			default:
 				b.WriteString(d.DayPeriods[1][pm])
 			}
+		case 'B':
+			b.WriteString(f.dayPeriod(hour, p.count))
 		case 'h':
 			b.WriteString(f.number((hour+11)%12+1, p.count, false))
 		case 'H':
@@ -145,6 +154,66 @@ func (f *Formatter) appendTo(b *strings.Builder, t time.Time) {
 			b.WriteString(zoneISO(t, p.count, false))
 		}
 	}
+}
+
+// dayPeriod renders the B field: the locale's flexible
+// day period for the hour. At-rules (such as noon) take
+// precedence over range rules; ranges may wrap past
+// midnight. When no rule matches, the am/pm period
+// applies.
+func (f *Formatter) dayPeriod(hour, count int) string {
+	d := f.loc.Data()
+	width := 1 // abbreviated
+	switch {
+	case count >= 5:
+		width = 2 // narrow
+	case count == 4:
+		width = 0 // wide
+	}
+	minutes := hour * 60
+	period := -1
+	for _, r := range d.DayPeriodRules {
+		if r.At && minutes == r.From {
+			period = r.Period
+			break
+		}
+	}
+	if period < 0 {
+		for _, r := range d.DayPeriodRules {
+			if r.At {
+				continue
+			}
+			if r.From <= r.Before {
+				if minutes >= r.From && minutes < r.Before {
+					period = r.Period
+					break
+				}
+			} else if minutes >= r.From || minutes < r.Before {
+				period = r.Period
+				break
+			}
+		}
+	}
+	if period < 0 {
+		period = 0
+		if hour >= 12 {
+			period = 1
+		}
+	}
+	if name := d.DayPeriodNames[width][period]; name != "" {
+		return name
+	}
+	// Fall back through widths, then to the am/pm name.
+	for _, w := range []int{1, 0, 2} {
+		if name := d.DayPeriodNames[w][period]; name != "" {
+			return name
+		}
+	}
+	pm := 0
+	if hour >= 12 {
+		pm = 1
+	}
+	return d.DayPeriods[1][pm]
 }
 
 func monthName(d *cldrdata.Locale, standalone bool, width, month int) string {
@@ -253,6 +322,14 @@ func startOfWeekYear(year, firstDay, minDays int) time.Time {
 	return start
 }
 
+// minusSign returns the locale's number minus sign.
+func (f *Formatter) minusSign() string {
+	if s := f.loc.Data().MinusSign; s != "" {
+		return s
+	}
+	return "-"
+}
+
 // zoneSpecificName renders the z field: the specific
 // non-location name for the zone at t, falling back to
 // the localized GMT format.
@@ -270,18 +347,39 @@ func (f *Formatter) zoneSpecificName(t time.Time, long bool) string {
 	}
 	if periods, ok := cldrdata.ZoneMetazones[name]; ok {
 		unix := t.Unix()
-		for _, p := range periods {
-			if unix >= p.From && unix < p.To {
-				if mz, ok := d.Metazones[p.Metazone]; ok {
-					if s := pickZoneName(mz.LongStd, mz.LongDst, mz.ShortStd, mz.ShortDst, long, dst); s != "" {
-						return s
+		// Metazone specific names apply only for dates
+		// from the Unix epoch through the end of year
+		// 9999 (9999-12-31T23:59:00Z); outside that range
+		// the localized GMT format applies. (Zone-specific
+		// names above are not subject to this limit.)
+		if unix >= 0 && unix < 253402300740 {
+			for _, p := range periods {
+				if unix >= p.From && unix < p.To {
+					if mz, ok := d.Metazones[p.Metazone]; ok {
+						if s := pickZoneName(mz.LongStd, mz.LongDst, mz.ShortStd, mz.ShortDst, long, dst); s != "" && s != gmtMetazoneName(d, long, dst) {
+							return s
+						}
 					}
+					break
 				}
-				break
 			}
 		}
 	}
-	return f.localizedGMT(t)
+	return f.localizedGMT(t, long)
+}
+
+// gmtMetazoneName returns the GMT metazone's specific
+// name for the requested form. A metazone specific name
+// equal to the GMT metazone's name (for example the
+// Irish metazone's standard name) does not count as a
+// specific name; the localized GMT format applies
+// instead.
+func gmtMetazoneName(d *cldrdata.Locale, long, dst bool) string {
+	gmt, ok := d.Metazones["GMT"]
+	if !ok {
+		return ""
+	}
+	return pickZoneName(gmt.LongStd, gmt.LongDst, gmt.ShortStd, gmt.ShortDst, long, dst)
 }
 
 func pickZoneName(longStd, longDst, shortStd, shortDst string, long, dst bool) string {
@@ -298,19 +396,19 @@ func pickZoneName(longStd, longDst, shortStd, shortDst string, long, dst bool) s
 }
 
 // localizedGMT renders the CLDR localized GMT format,
-// for example "GMT-08:00".
-func (f *Formatter) localizedGMT(t time.Time) string {
+// for example "GMT-08:00" (long) or "GMT-8" (short).
+// The long form zero-pads the hour and always shows
+// minutes; the short form does neither. Seconds appear
+// in both forms when the offset has a seconds component.
+func (f *Formatter) localizedGMT(t time.Time, long bool) string {
 	d := f.loc.Data()
 	_, off := t.Zone()
-	if off == 0 {
-		return d.GmtZero
-	}
-	return strings.Replace(d.GmtFormat, "{0}", f.gmtOffset(off), 1)
+	return strings.Replace(d.GmtFormat, "{0}", f.gmtOffset(off, long), 1)
 }
 
 // gmtOffset renders an offset with the locale hour format,
 // for example "+08:00" from "+HH:mm;-HH:mm".
-func (f *Formatter) gmtOffset(off int) string {
+func (f *Formatter) gmtOffset(off int, long bool) string {
 	neg := off < 0
 	if neg {
 		off = -off
@@ -321,31 +419,38 @@ func (f *Formatter) gmtOffset(off int) string {
 	if neg && len(parts) > 1 {
 		pat = parts[1]
 	}
-	var b strings.Builder
-	for i := 0; i < len(pat); {
-		c := pat[i]
-		if c == 'H' || c == 'm' {
-			j := i
-			for j < len(pat) && pat[j] == c {
-				j++
-			}
-			v := h
-			if c == 'm' {
-				v = m
-			}
-			sv := strconv.Itoa(v)
-			if j-i >= 2 && len(sv) < 2 {
-				sv = "0" + sv
-			}
-			b.WriteString(f.digits(sv))
-			i = j
-			continue
+	// The separator is the literal text between the hour
+	// and minute fields of the hour format.
+	sep := ":"
+	if hi := strings.Index(pat, "H"); hi >= 0 {
+		if mi := strings.Index(pat, "m"); mi > hi {
+			sep = strings.Trim(pat[hi:mi], "H")
 		}
-		b.WriteByte(c)
-		i++
+	}
+	sign := "+"
+	if neg {
+		sign = "-"
+	}
+	// The sign is the literal prefix of the hour-format
+	// pattern before the hour field; some locales use a
+	// typographic minus (U+2212) there.
+	if hi := strings.Index(pat, "H"); hi > 0 {
+		sign = pat[:hi]
+	}
+	hour := strconv.Itoa(h)
+	if long && len(hour) < 2 {
+		hour = "0" + hour
+	}
+	var b strings.Builder
+	b.WriteString(sign)
+	b.WriteString(f.digits(hour))
+	if long || m != 0 || s != 0 {
+		b.WriteString(sep)
+		b.WriteString(f.digits(fmt.Sprintf("%02d", m)))
 	}
 	if s != 0 {
-		b.WriteString(f.digits(fmt.Sprintf(":%02d", s)))
+		b.WriteString(sep)
+		b.WriteString(f.digits(fmt.Sprintf("%02d", s)))
 	}
 	return b.String()
 }
@@ -354,11 +459,11 @@ func (f *Formatter) gmtOffset(off int) string {
 func (f *Formatter) zoneZ(t time.Time, count int) string {
 	switch {
 	case count == 4:
-		return f.localizedGMT(t)
+		return f.localizedGMT(t, true)
 	case count >= 5:
-		return isoOffset(t, 5, false)
+		return isoOffset(t, 5, true)
 	default:
-		return isoOffset(t, 2, false)
+		return isoBasic(t)
 	}
 }
 
@@ -370,10 +475,27 @@ func zoneISO(t time.Time, count int, utcZ bool) string {
 	return isoOffset(t, count, utcZ)
 }
 
+// isoBasic renders ±HHmm, with seconds appended when the
+// offset has a seconds component (Z field, counts 1-3).
+func isoBasic(t time.Time) string {
+	_, off := t.Zone()
+	sign := "+"
+	if off < 0 {
+		sign = "-"
+		off = -off
+	}
+	h, m, s := off/3600, (off%3600)/60, off%60
+	if s == 0 {
+		return fmt.Sprintf("%s%02d%02d", sign, h, m)
+	}
+	return fmt.Sprintf("%s%02d%02d%02d", sign, h, m, s)
+}
+
 // isoOffset renders an ISO 8601 offset at the given
-// precision: 1=±HH, 2=±HHmm, 3=±HH:mm, 4=±HHmm[ss],
-// 5=±HH:mm[:ss]. When utcZ is true, a zero offset renders
-// as "Z". Digits are always ASCII, per ISO 8601.
+// precision: 1=±HH (or ±HHmm when minutes are nonzero),
+// 2=±HHmm, 3=±HH:mm, 4=±HHmm[ss], 5=±HH:mm[:ss]. When
+// utcZ is true, a zero offset renders as "Z". Digits are
+// always ASCII, per ISO 8601.
 func isoOffset(t time.Time, count int, utcZ bool) string {
 	_, off := t.Zone()
 	if off == 0 && utcZ {
@@ -390,7 +512,7 @@ func isoOffset(t time.Time, count int, utcZ bool) string {
 		if m == 0 && s == 0 {
 			return fmt.Sprintf("%s%02d", sign, h)
 		}
-		return fmt.Sprintf("%s%02d:%02d", sign, h, m)
+		return fmt.Sprintf("%s%02d%02d", sign, h, m)
 	case 2:
 		return fmt.Sprintf("%s%02d%02d", sign, h, m)
 	case 3:
@@ -454,7 +576,9 @@ func FormatTime(loc locale.Locale, style Style, t time.Time) (string, error) {
 
 // FormatDateTime formats t with the locale's CLDR
 // standard date and time formats, combined with the
-// locale's combining pattern for the date style.
+// locale's atTime combining pattern for the date style
+// (the combining form used when a date and time are
+// presented as one date-time).
 func FormatDateTime(loc locale.Locale, dateStyle, timeStyle Style, t time.Time) (string, error) {
 	if !loc.Valid() {
 		return "", fmt.Errorf("datetime: invalid locale")
@@ -467,10 +591,30 @@ func FormatDateTime(loc locale.Locale, dateStyle, timeStyle Style, t time.Time) 
 	if err != nil {
 		return "", err
 	}
-	combining := loc.Data().DateTimeFmt[dateStyle]
+	combining := unquoteCombining(loc.Data().AtTimeFmt[dateStyle])
 	out := strings.Replace(combining, "{1}", date, 1)
 	out = strings.Replace(out, "{0}", tim, 1)
 	return out, nil
+}
+
+// unquoteCombining removes LDML quote delimiters from a
+// date-time combining pattern, whose literal text (such
+// as 'at') is quoted in CLDR data. Placeholders {0} and
+// {1} are preserved.
+func unquoteCombining(pattern string) string {
+	var b strings.Builder
+	b.Grow(len(pattern))
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\'' {
+			if i+1 < len(pattern) && pattern[i+1] == '\'' {
+				b.WriteByte('\'')
+				i++
+			}
+			continue
+		}
+		b.WriteByte(pattern[i])
+	}
+	return b.String()
 }
 
 func standard(loc locale.Locale, kind int, style Style) (*Formatter, error) {

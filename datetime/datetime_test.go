@@ -87,6 +87,13 @@ func TestPatternFields(t *testing.T) {
 		{"en-US", "h 'o''clock'", time.Date(2026, 1, 1, 5, 0, 0, 0, utc), "5 o'clock"},
 		// Non-ASCII literals pass through.
 		{"ja-JP", "y年M月d日", time.Date(2026, 12, 9, 0, 0, 0, 0, utc), "2026年12月9日"},
+		// Flexible day periods.
+		{"en-US", "B", time.Date(2026, 1, 15, 0, 0, 0, 0, utc), "in the morning"},
+		{"en-US", "B", time.Date(2026, 1, 15, 12, 30, 0, 0, utc), "noon"},
+		{"en-US", "B", time.Date(2026, 1, 15, 21, 0, 0, 0, utc), "at night"},
+		{"zh-TW", "B", time.Date(2026, 1, 15, 0, 0, 0, 0, utc), "凌晨"},
+		{"zh-TW", "B", time.Date(2026, 1, 15, 12, 0, 0, 0, utc), "中午"},
+		{"vi-VN", "B", time.Date(2026, 1, 15, 21, 0, 0, 0, utc), "đêm"},
 		// Locale digits.
 		{"ar-EG", "d/M/y", time.Date(2026, 12, 9, 0, 0, 0, 0, utc), "٩/١٢/٢٠٢٦"},
 	}
@@ -120,10 +127,12 @@ func TestZoneFields(t *testing.T) {
 		{"zzzz", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "Coordinated Universal Time"},
 		{"Z", time.Date(2026, 1, 15, 12, 0, 0, 0, la), "-0800"},
 		{"ZZZZ", time.Date(2026, 1, 15, 12, 0, 0, 0, la), "GMT-08:00"},
-		{"ZZZZ", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "GMT"},
+		{"ZZZZ", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "GMT+00:00"},
 		{"ZZZZZ", time.Date(2026, 1, 15, 12, 0, 0, 0, ktm), "+05:45"},
+		{"ZZZZZ", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "Z"},
 		{"X", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "Z"},
 		{"X", time.Date(2026, 1, 15, 12, 0, 0, 0, la), "-08"},
+		{"X", time.Date(2026, 1, 15, 12, 0, 0, 0, ktm), "+0545"},
 		{"XX", time.Date(2026, 1, 15, 12, 0, 0, 0, la), "-0800"},
 		{"XXX", time.Date(2026, 1, 15, 12, 0, 0, 0, ktm), "+05:45"},
 		{"x", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC), "+00"},
@@ -143,7 +152,6 @@ func TestPatternErrors(t *testing.T) {
 		"yyyy 'unterminated",
 		"'",
 		"QQQ",     // quarter: unsupported
-		"yyyy-MM-dd B", // flexible day period: unsupported
 		"w",       // week of year: unsupported
 		"yyyy-MM-dd'T'HH:mm:ss.SSSXXX'extra",
 	}
