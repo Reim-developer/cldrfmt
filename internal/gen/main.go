@@ -150,23 +150,113 @@ func (g *generator) loadSupplemental() error {
 }
 
 // chain returns the CLDR inheritance chain for a locale,
-// most specific first, ending at root.
+// most specific first, ending at root. It follows UTS #35
+// locale inheritance: parentLocales overrides apply at
+// every step; otherwise the parent is derived from the
+// maximized form by dropping the region, then the script
+// (so zh-TW inherits through zh-Hant, while en-GB still
+// hits its en-001 parent override).
 func (g *generator) chain(locale string) []string {
 	var out []string
-	loc := locale
-	for loc != "root" && loc != "" {
-		out = append(out, loc)
-		if p, ok := g.parents[loc]; ok {
-			loc = p
+	seen := map[string]bool{}
+	cur := locale
+	for cur != "root" && cur != "und" && cur != "" && !seen[cur] {
+		seen[cur] = true
+		out = append(out, cur)
+		if p, ok := g.parents[cur]; ok {
+			cur = p
 			continue
 		}
-		if i := strings.LastIndex(loc, "-"); i > 0 {
-			loc = loc[:i]
-		} else {
-			loc = "root"
+		max := g.maximize(cur)
+		next := ""
+		if max != cur {
+			if cand := dropRegion(max); cand != cur && !seen[cand] {
+				next = cand
+			}
 		}
+		if next == "" {
+			next = truncateLast(cur)
+		}
+		cur = next
 	}
 	return append(out, "root")
+}
+
+// dropRegion removes the region subtag from a tag, if
+// present.
+func dropRegion(tag string) string {
+	parts := strings.Split(tag, "-")
+	var out []string
+	for i, p := range parts {
+		if i > 0 && (len(p) == 2 || len(p) == 3 && isAllDigits(p)) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, "-")
+}
+
+// truncateLast removes the last subtag of a tag, or
+// returns "root" for a bare language.
+func truncateLast(tag string) string {
+	if i := strings.LastIndex(tag, "-"); i > 0 {
+		return tag[:i]
+	}
+	return "root"
+}
+
+func isAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+// maximize fills missing script and region subtags from
+// CLDR likely subtags.
+func (g *generator) maximize(locale string) string {
+	parts := strings.Split(locale, "-")
+	lang := parts[0]
+	var script, region string
+	for _, p := range parts[1:] {
+		if len(p) == 4 {
+			script = p
+		} else if len(p) == 2 || len(p) == 3 {
+			region = p
+		}
+	}
+	keys := []string{}
+	if script != "" && region != "" {
+		keys = append(keys, locale)
+	}
+	if script != "" {
+		keys = append(keys, lang+"-"+script)
+	}
+	if region != "" {
+		keys = append(keys, lang+"-"+region)
+	}
+	keys = append(keys, lang)
+	for _, k := range keys {
+		if v, ok := g.likelySubtags[k]; ok {
+			vp := strings.Split(v, "-")
+			out := []string{lang}
+			for _, p := range vp[1:] {
+				if len(p) == 4 && script == "" {
+					out = append(out, p)
+				} else if len(p) == 4 {
+					out = append(out, script)
+				} else if region == "" {
+					out = append(out, p)
+				} else {
+					out = append(out, region)
+				}
+			}
+			return strings.Join(out, "-")
+		}
+	}
+	return locale
 }
 
 // merged returns the deep-merged value of the given file
@@ -255,6 +345,13 @@ type metazoneNames struct {
 	ShortStd, ShortDst, ShortGen string
 }
 
+type dayPeriodRule struct {
+	Period int
+	From   int // minutes since midnight
+	Before int
+	At     bool
+}
+
 type localeData struct {
 	Tag          string
 	Language     string
@@ -268,17 +365,101 @@ type localeData struct {
 	ErasNames    [2]string
 	ErasNarrow   [2]string
 	DayPeriods   [3][2]string // wide, abbreviated, narrow; am, pm
+	// DayPeriodNames holds flexible day period names by
+	// width (wide, abbreviated, narrow) and period index:
+	// 0=am, 1=pm, 2=midnight, 3=noon, 4=morning1,
+	// 5=morning2, 6=afternoon1, 7=afternoon2, 8=evening1,
+	// 9=evening2, 10=night1, 11=night2.
+	DayPeriodNames [3][12]string
+	DayPeriodRules []dayPeriodRule
 	DateFormats  [4]string    // full, long, medium, short
 	TimeFormats  [4]string
 	DateTimeFmt  [4]string
+	AtTimeFmt    [4]string
 	HourFormat   string
 	GmtFormat    string
 	GmtZero      string
 	Digits       string
+	MinusSign    string
 	FirstDay     int // 0 = Sunday
 	MinDays      int
 	Metazones    map[string]metazoneNames
 	Zones        map[string]zoneNames
+}
+
+var dayPeriodKeys = []string{
+	"am", "pm", "midnight", "noon",
+	"morning1", "morning2", "afternoon1", "afternoon2",
+	"evening1", "evening2", "night1", "night2",
+}
+
+// dayPeriodRules resolves the CLDR flexible day period
+// rules for a locale: the first chain locale with a rule
+// set wins, falling back to the root ("und") rules.
+func (g *generator) dayPeriodRules(tag string) []dayPeriodRule {
+	doc, err := g.readJSON("cldr-core/supplemental/dayPeriods.json")
+	if err != nil {
+		return nil
+	}
+	sets := dig(doc, "supplemental", "dayPeriodRuleSet")
+	var rules map[string]any
+	candidates := []string{}
+	for _, loc := range g.chain(tag) {
+		candidates = append(candidates, loc)
+		if i := strings.Index(loc, "-"); i > 0 {
+			candidates = append(candidates, loc[:i])
+		}
+	}
+	candidates = append(candidates, "und")
+	for _, loc := range candidates {
+		if r, ok := sets[loc].(map[string]any); ok {
+			rules = r
+			break
+		}
+	}
+	var out []dayPeriodRule
+	for name, v := range rules {
+		pi := -1
+		for i, pk := range dayPeriodKeys {
+			if pk == name {
+				pi = i
+			}
+		}
+		if pi < 0 {
+			continue
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		if at := str(m, "_at"); at != "" {
+			mins := parseDayMinutes(at)
+			if name == "midnight" && mins == 0 {
+				// ICU treats midnight at 00:00 as 24:00, so
+				// it never matches an hour-of-day lookup.
+				mins = 1440
+			}
+			out = append(out, dayPeriodRule{Period: pi, From: mins, Before: mins, At: true})
+			continue
+		}
+		out = append(out, dayPeriodRule{
+			Period: pi,
+			From:   parseDayMinutes(str(m, "_from")),
+			Before: parseDayMinutes(str(m, "_before")),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Period < out[j].Period })
+	return out
+}
+
+func parseDayMinutes(s string) int {
+	parts := strings.Split(s, ":")
+	if len(parts) != 2 {
+		return 0
+	}
+	h, _ := strconv.Atoi(parts[0])
+	m, _ := strconv.Atoi(parts[1])
+	return h*60 + m
 }
 
 var monthKeys = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
@@ -339,11 +520,19 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 	for wi, w := range widthKeys3 {
 		ld.DayPeriods[wi][0] = str(dig(dp, w), "am")
 		ld.DayPeriods[wi][1] = str(dig(dp, w), "pm")
+		for pi, pk := range dayPeriodKeys {
+			ld.DayPeriodNames[wi][pi] = str(dig(dp, w), pk)
+		}
 	}
+	ld.DayPeriodRules = g.dayPeriodRules(tag)
 	for si, sk := range styleKeys {
 		ld.DateFormats[si] = patternOf(dig(greg, "dateFormats"), sk)
 		ld.TimeFormats[si] = patternOf(dig(greg, "timeFormats"), sk)
 		ld.DateTimeFmt[si] = patternOf(dig(greg, "dateTimeFormats"), sk)
+		ld.AtTimeFmt[si] = patternOf(dig(greg, "dateTimeFormats-atTime", "standard"), sk)
+		if ld.AtTimeFmt[si] == "" {
+			ld.AtTimeFmt[si] = ld.DateTimeFmt[si]
+		}
 	}
 
 	tzn := g.merged(tag, "cldr-dates-full", "timeZoneNames.json", func(doc map[string]any) map[string]any {
@@ -361,23 +550,52 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 	if ld.GmtZero == "" {
 		ld.GmtZero = "GMT"
 	}
+	// Metazone and zone names inherit as a unit: the most
+	// specific locale defining a metazone (or zone) provides
+	// all of its names, and less specific locales do not
+	// fill in missing lengths. This matches CLDR/ICU time
+	// zone name fallback (for example, en-GB takes
+	// America_Pacific from en-001, which defines no short
+	// names, so short format falls back to localized GMT).
 	ld.Metazones = map[string]metazoneNames{}
-	for name, v := range dig(tzn, "metazone") {
-		m, ok := v.(map[string]any)
-		if !ok {
+	ld.Zones = map[string]zoneNames{}
+	for _, loc := range g.chain(tag) {
+		doc, err := g.readJSON(filepath.Join("cldr-dates-full", "main", loc, "timeZoneNames.json"))
+		if err != nil {
 			continue
 		}
-		ld.Metazones[name] = metazoneNames{
-			LongStd:  str(dig(m, "long"), "standard"),
-			LongDst:  str(dig(m, "long"), "daylight"),
-			LongGen:  str(dig(m, "long"), "generic"),
-			ShortStd: str(dig(m, "short"), "standard"),
-			ShortDst: str(dig(m, "short"), "daylight"),
-			ShortGen: str(dig(m, "short"), "generic"),
+		main := dig(doc, "main")
+		var ltz map[string]any
+		for _, v := range main {
+			if lm, ok := v.(map[string]any); ok {
+				ltz = dig(lm, "dates", "timeZoneNames")
+			}
+		}
+		for name, v := range dig(ltz, "metazone") {
+			if _, seen := ld.Metazones[name]; seen {
+				continue
+			}
+			m, ok := v.(map[string]any)
+			if !ok {
+				continue
+			}
+			ld.Metazones[name] = metazoneNames{
+				LongStd:  str(dig(m, "long"), "standard"),
+				LongDst:  str(dig(m, "long"), "daylight"),
+				LongGen:  str(dig(m, "long"), "generic"),
+				ShortStd: str(dig(m, "short"), "standard"),
+				ShortDst: str(dig(m, "short"), "daylight"),
+				ShortGen: str(dig(m, "short"), "generic"),
+			}
+		}
+		zones := map[string]zoneNames{}
+		collectZones(dig(ltz, "zone"), "", zones)
+		for name, zn := range zones {
+			if _, seen := ld.Zones[name]; !seen {
+				ld.Zones[name] = zn
+			}
 		}
 	}
-	ld.Zones = map[string]zoneNames{}
-	collectZones(dig(tzn, "zone"), "", ld.Zones)
 
 	nums := g.merged(tag, "cldr-numbers-full", "numbers.json", func(doc map[string]any) map[string]any {
 		main := dig(doc, "main")
@@ -395,6 +613,17 @@ func (g *generator) buildLocale(tag string) (*localeData, error) {
 	ld.Digits = str(g.numberSystems[sys], "_digits")
 	if len([]rune(ld.Digits)) != 10 {
 		return nil, fmt.Errorf("numbering system %s: digits %q", sys, ld.Digits)
+	}
+	// The number minus sign is the first rune of the CLDR
+	// minusSign string for the default numbering system
+	// (for example U+061C for Arabic-Indic digits).
+	minus := str(dig(nums, "symbols-numberSystem-"+sys), "minusSign")
+	if minus == "" {
+		minus = str(dig(nums, "symbols-numberSystem-latn"), "minusSign")
+	}
+	ld.MinusSign = "-"
+	if r := []rune(minus); len(r) > 0 {
+		ld.MinusSign = string(r[0])
 	}
 
 	terr := ld.Region
@@ -492,17 +721,37 @@ type Locale struct {
 	ErasNames    [2]string
 	ErasNarrow   [2]string
 	DayPeriods   [3][2]string
-	DateFormats  [4]string
-	TimeFormats  [4]string
-	DateTimeFmt  [4]string
+	// DayPeriodNames holds flexible day period names by
+	// width (wide, abbreviated, narrow) and period index:
+	// 0=am, 1=pm, 2=midnight, 3=noon, 4=morning1,
+	// 5=morning2, 6=afternoon1, 7=afternoon2, 8=evening1,
+	// 9=evening2, 10=night1, 11=night2.
+	DayPeriodNames [3][12]string
+	DayPeriodRules []DayPeriodRule
+	DateFormats    [4]string
+	TimeFormats    [4]string
+	DateTimeFmt    [4]string
+	AtTimeFmt      [4]string
 	HourFormat   string
 	GmtFormat    string
 	GmtZero      string
 	Digits       string
+	MinusSign    string
 	FirstDay     int
 	MinDays      int
 	Metazones    map[string]MetazoneNames
 	Zones        map[string]ZoneNames
+}
+
+// DayPeriodRule is one CLDR flexible day period rule.
+// Range rules cover [From, Before) minutes since
+// midnight and may wrap past midnight (From > Before).
+// At rules match a single minute.
+type DayPeriodRule struct {
+	Period int
+	From   int
+	Before int
+	At     bool
 }
 
 // ZoneNames holds zone-specific time zone names. Empty
@@ -528,11 +777,21 @@ type MetazoneNames struct {
 		fmt.Fprintf(&b, "\t\tDaysStand: %s,\n", arr4x7(ld.DaysStand))
 		fmt.Fprintf(&b, "\t\tErasAbbr: %s, ErasNames: %s, ErasNarrow: %s,\n", arr2(ld.ErasAbbr), arr2(ld.ErasNames), arr2(ld.ErasNarrow))
 		fmt.Fprintf(&b, "\t\tDayPeriods: %s,\n", arr3x2(ld.DayPeriods))
+		fmt.Fprintf(&b, "\t\tDayPeriodNames: %s,\n", arr3x12(ld.DayPeriodNames))
+		b.WriteString("\t\tDayPeriodRules: []DayPeriodRule{")
+		for i, r := range ld.DayPeriodRules {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "{%d, %d, %d, %v}", r.Period, r.From, r.Before, r.At)
+		}
+		b.WriteString("},\n")
 		fmt.Fprintf(&b, "\t\tDateFormats: %s,\n", arr4(ld.DateFormats))
 		fmt.Fprintf(&b, "\t\tTimeFormats: %s,\n", arr4(ld.TimeFormats))
 		fmt.Fprintf(&b, "\t\tDateTimeFmt: %s,\n", arr4(ld.DateTimeFmt))
+		fmt.Fprintf(&b, "\t\tAtTimeFmt: %s,\n", arr4(ld.AtTimeFmt))
 		fmt.Fprintf(&b, "\t\tHourFormat: %s, GmtFormat: %s, GmtZero: %s,\n", q(ld.HourFormat), q(ld.GmtFormat), q(ld.GmtZero))
-		fmt.Fprintf(&b, "\t\tDigits: %s, FirstDay: %d, MinDays: %d,\n", q(ld.Digits), ld.FirstDay, ld.MinDays)
+		fmt.Fprintf(&b, "\t\tDigits: %s, MinusSign: %s, FirstDay: %d, MinDays: %d,\n", q(ld.Digits), q(ld.MinusSign), ld.FirstDay, ld.MinDays)
 		b.WriteString("\t\tMetazones: map[string]MetazoneNames{\n")
 		for _, name := range sortedKeys(ld.Metazones) {
 			m := ld.Metazones[name]
@@ -634,6 +893,43 @@ func (g *generator) writeZones(path string) error {
 		}
 	}
 	walk(g.metazoneInfo, "")
+
+	// Add alias entries so that zone names used by Go's
+	// time package resolve to CLDR metazone mappings:
+	// CLDR deprecated zone aliases, and IANA canonical
+	// names that differ from the CLDR key (Asia/Kathmandu
+	// is keyed Asia/Katmandu in CLDR metazone data).
+	if doc, err := g.readJSON("cldr-core/supplemental/aliases.json"); err == nil {
+		za := dig(doc, "supplemental", "metadata", "alias", "zoneAlias")
+		var addAliases func(node map[string]any, p string)
+		addAliases = func(node map[string]any, p string) {
+			for k, v := range node {
+				np := k
+				if p != "" {
+					np = p + "/" + k
+				}
+				m, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				if rep := str(m, "_replacement"); rep != "" {
+					if ps, ok := zones[rep]; ok {
+						if _, seen := zones[np]; !seen {
+							zones[np] = ps
+						}
+					}
+					continue
+				}
+				addAliases(m, np)
+			}
+		}
+		addAliases(za, "")
+	}
+	if ps, ok := zones["Asia/Katmandu"]; ok {
+		if _, seen := zones["Asia/Kathmandu"]; !seen {
+			zones["Asia/Kathmandu"] = ps
+		}
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, genHeader, cldrVersion)
