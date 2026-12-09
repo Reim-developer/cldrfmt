@@ -1,0 +1,12 @@
+# Binaries and test outputs
+*.test
+*.out
+coverage.out
+
+# Go build cache artifacts
+/vendor/
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store

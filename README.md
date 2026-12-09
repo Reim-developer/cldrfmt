@@ -1,0 +1,36 @@
+# cldrfmt
+
+`cldrfmt` is a Go library for locale-aware formatting
+according to the Unicode Common Locale Data Repository
+(CLDR): dates and times, numbers, currencies, and relative
+time spans. Formatting follows the LDML pattern language
+(UTS #35) and CLDR data for the requested locale.
+
+## Status
+
+Under development. The API is unstable until version
+1.0.0; breaking changes may occur in any 0.x release.
+
+## Installation
+
+```
+go get github.com/Reim-developer/cldrfmt
+```
+
+Requires Go 1.24 or later. The library has no
+dependencies outside the standard library.
+
+## Documentation
+
+- [docs/api.md](docs/api.md) — API reference: locale
+  model, date and time formatting, number formatting,
+  relative time, plural rules, errors, and conformance.
+- [CHANGELOG.md](CHANGELOG.md) — user-visible changes per
+  release.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE). Attribution
+requirements are in [NOTICE](NOTICE): recipients must
+reproduce the attribution notices there as required by
+Section 4(d) of the Apache License.
