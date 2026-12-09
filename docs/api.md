@@ -414,6 +414,139 @@ style, unit, or direction values return sentinel
 errors (`ErrInvalidStyle`, `ErrInvalidUnit`,
 `ErrInvalidDirection`).
 
+## Unit formatting
+
+Package `unit` formats measured quantities according
+to UTS #35, Part 4, Section 6. The catalog is the CLDR
+unit catalog for the supported locales: 234 units
+across the length, mass, duration, temperature,
+volume, area, speed, digital, energy, power, pressure,
+and remaining CLDR categories, each exposed as a
+package-level `Unit` value (`Meter`, `Kilogram`,
+`Celsius`, `Gigabyte`, and so on). Currency amounts
+are formatted by the `number` package, not by this
+package.
+
+| Type | Values |
+|---|---|
+| `Width` | `Long`, `Short`, `Narrow` |
+| `Measure` | `Value float64`, `Unit Unit` |
+
+`New(loc, width)` returns an immutable `Formatter`.
+`Format(value, u)` formats a quantity given in the
+named unit; the package performs no unit conversion.
+The quantity is rounded to at most three fraction
+digits (half-even, on the shortest decimal digits of
+the `float64` value), grouped, and rendered with the
+locale's digits and symbols; the plural category is
+selected from the rounded quantity. NaN and
+infinities render with the locale NaN and infinity
+symbols at the `other` category. Percent and permille
+render as the bare number at `Short` and `Narrow`
+widths. `AppendFormat` appends to a byte slice. An
+invalid (zero) `Unit` renders the bare number.
+
+`FormatMeasures(measures...)` formats a sequence of
+measures as a unit list: every measure except the
+last is truncated toward zero to an integer, and the
+measures are joined with the locale unit list pattern
+at the formatter's width. The measures are rendered
+in the order given, without carrying or
+normalization. No measures format as the empty
+string. `AppendFormatMeasures` appends to a byte
+slice.
+
+`DisplayName(u)` returns the unit display name at the
+formatter's width. Compound display names are
+composed from the parts. An invalid `Unit` returns
+the empty string.
+
+### Unit identifiers
+
+`ParseUnit(identifier)` parses a unit identifier: a
+catalog identifier in CLDR form (`length-meter`) or
+ICU subtype form (`meter`), or a compound of simple
+units joined by `-` (times) and `-per-` (per), with
+`square-`/`cubic-` prefixes, `-squared`/`-cubed`
+suffixes, attached prefix names (`kilosecond`,
+`gibibyte`), and constant denominators
+(`liter-per-100-kilometer`). Matching is
+case-insensitive. A compound naming a catalog unit
+resolves to that unit. `Unit.Identifier()` returns
+the canonical identifier; `Unit.Valid()` reports
+whether the unit is usable. Malformed identifiers
+return a `*UnitError` matching `ErrInvalidUnit`.
+
+Compound formatting composes the parts with the CLDR
+compound patterns (times, per, power, and prefix
+patterns). Each part is inflected at the plural
+category derived for it by the CLDR grammatical
+derivation rules, and power patterns agree with the
+base unit's grammatical gender where CLDR defines
+gender variants. A denominator part naming a catalog
+unit with a per-unit pattern composes through that
+pattern. Where the pattern carrying the compound has
+no number placeholder, the compound renders without
+the number, as in ICU.
+
+## List formatting
+
+Package `list` formats lists of strings according to
+UTS #35, Part 4, Section 5.
+
+| Type | Values |
+|---|---|
+| `Type` | `And`, `Or`, `Units` |
+| `Width` | `Wide`, `Short`, `Narrow` |
+
+`New(loc, typ, width)` returns an immutable
+`Formatter`. `Format(items)` joins the items with the
+locale list patterns (start, middle, end, and two):
+zero items format as the empty string, one item as
+itself, two items with the two pattern, and three or
+more with the start, middle, and end patterns.
+`AppendFormat` appends to a byte slice. The package
+also provides a package-level `Format` using cached
+formatters. Invalid type or width values return
+`ErrInvalidType` or `ErrInvalidWidth`.
+
+## Duration formatting
+
+Package `duration` formats durations in two forms:
+unit-based durations ("2 hours, 30 minutes") and
+digital durations ("2:30:00"). `New(loc)` returns an
+immutable `Formatter`; package-level `Format`,
+`FormatFields`, and `FormatDigital` use cached
+formatters.
+
+| Type | Values |
+|---|---|
+| `Style` | `Long`, `Short`, `Narrow` |
+| `Fields` | `Years`, `Months`, `Weeks`, `Days`, `Hours`, `Minutes int64`; `Seconds float64` |
+
+| Method | Semantics |
+|---|---|
+| `Format(d, style)` | unit-based: decomposes `d` into days, hours, minutes, and seconds (with fractional seconds); a sub-second duration uses the exact millisecond, microsecond, or nanosecond unit; zero formats as 0 seconds |
+| `FormatFields(fields, style)` | unit-based: the nonzero fields in order, without normalization; fractional seconds as given |
+| `FormatDigital(d)` | digital: the CLDR `durationUnit` pattern `hms` when the duration reaches one hour, otherwise `ms`; hours are total hours and may exceed 24 |
+| `FormatDigitalFields(fields)` | digital over explicit fields; days fold into hours |
+
+Unit-based durations join their measures with the
+locale unit list pattern at the style's width; a
+negative duration negates the first measure. Fields
+must share one sign: mixed signs, non-finite seconds,
+and year, month, or week fields in digital formatting
+return `ErrInvalidFields`. An invalid style returns
+`ErrInvalidStyle`.
+
+Digital durations zero-pad the minute and second
+fields to the pattern width and pad the hour field
+where the pattern requires it. Fractional seconds are
+appended after the seconds field with the locale
+decimal separator, trailing zeros trimmed, to at most
+nine digits. A negative duration is prefixed with the
+locale minus sign.
+
 ## Skeleton matching
 
 `datetime.BestPattern(loc, skeleton)` returns the best
@@ -479,5 +612,6 @@ reference behavior for the supported locales and the
 subsets specified above: date and time formatting and
 parsing in each supported calendar, plural category
 selection, number formatting and parsing, relative
-time formatting, and skeleton matching per selected
-calendar.
+time formatting, unit formatting, list formatting,
+duration formatting, and skeleton matching per
+selected calendar.

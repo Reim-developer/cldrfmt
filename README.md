@@ -2,9 +2,10 @@
 
 `cldrfmt` is a Go library for locale-aware formatting
 according to the Unicode Common Locale Data Repository
-(CLDR): dates and times, numbers, currencies, and relative
-time spans. Formatting follows the LDML pattern language
-(UTS #35) and CLDR data for the requested locale.
+(CLDR): dates and times, numbers, currencies, relative
+time spans, units, lists, and durations. Formatting
+follows the LDML pattern language (UTS #35) and CLDR
+data for the requested locale.
 
 ## Status
 
@@ -19,6 +20,13 @@ Version 0.3.0. Implemented for 64 locales (see
   from CLDR patterns or compiled LDML patterns;
 - relative time formatting in long, short, and narrow
   styles, including weekday forms;
+- unit formatting for the CLDR unit catalog (234
+  units) at long, short, and narrow widths, including
+  compound units and measure sequences;
+- list formatting for the standard, or, and units
+  list types at wide, short, and narrow widths;
+- duration formatting, unit-based and digital
+  (h:mm:ss);
 - plural rule evaluation for cardinal and ordinal
   rules.
 
@@ -41,7 +49,9 @@ dependencies outside the standard library.
 
 - [docs/api.md](docs/api.md) — API reference: locale
   model, date and time formatting, number formatting,
-  relative time, plural rules, errors, and conformance.
+  relative time, unit formatting, list formatting,
+  duration formatting, plural rules, errors, and
+  conformance.
 - [CHANGELOG.md](CHANGELOG.md) — user-visible changes per
   release.
 

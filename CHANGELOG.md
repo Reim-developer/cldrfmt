@@ -3,6 +3,24 @@
 All user-visible changes to cldrfmt are recorded here,
 newest first.
 
+## Unreleased
+
+- Unit formatting (package `unit`): the CLDR unit
+  catalog (234 units) at long, short, and narrow
+  widths with plural-category agreement, compound
+  units composed from parts (`ParseUnit` parses
+  identifiers such as `kilogram-meter-per-second`),
+  measure sequences (`FormatMeasures`), and unit
+  display names. Quantities are formatted in the
+  named unit; no conversion is performed.
+- List formatting (package `list`): the standard, or,
+  and units list types at wide, short, and narrow
+  widths.
+- Duration formatting (package `duration`):
+  unit-based durations from `time.Duration` or
+  explicit fields, and digital durations from the
+  CLDR `durationUnit` patterns.
+
 ## 0.3.0 — 2026-12-09
 
 - Non-Gregorian calendars: Buddhist, Japanese, ROC,
