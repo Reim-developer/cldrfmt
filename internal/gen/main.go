@@ -2,6 +2,698 @@
 // internal/cldrdata from the official Unicode CLDR JSON
 // release. It is run by maintainers via go generate and is
 // not part of the library's public API.
+//
+// Usage:
+//
+//	go run ./internal/gen -cldr /path/to/cldr-json -out internal/cldrdata
+//
+// The -cldr directory is the root of an extracted
+// cldr-<version>-json-full.zip release, containing the
+// cldr-dates-full, cldr-core, and cldr-numbers-full
+// packages. CLDR locale inheritance (parentLocales plus
+// subtag truncation, ending at root) is resolved here, at
+// generation time, so the emitted tables are complete per
+// supported locale and the runtime performs plain lookups.
 package main
 
-func main() {}
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"go/format"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// cldrVersion is the CLDR release the tables are generated
+// from. It must match the downloaded release.
+const cldrVersion = "49.0.0"
+
+// supportedLocales are the locales cldrfmt carries data
+// for, in BCP 47 form.
+var supportedLocales = []string{
+	"en-US", "en-GB", "vi-VN", "de-DE", "fr-FR",
+	"es-ES", "it-IT", "pt-BR", "ru-RU", "uk-UA",
+	"pl-PL", "nl-NL", "sv-SE", "ja-JP", "ko-KR",
+	"zh-CN", "zh-TW", "ar-EG", "hi-IN", "th-TH",
+}
+
+func main() {
+	cldrDir := flag.String("cldr", "", "path to extracted CLDR JSON release root")
+	outDir := flag.String("out", "internal/cldrdata", "output directory")
+	flag.Parse()
+	if *cldrDir == "" {
+		fmt.Fprintln(os.Stderr, "gen: -cldr is required")
+		os.Exit(2)
+	}
+	g := &generator{root: *cldrDir}
+	if err := g.loadSupplemental(); err != nil {
+		fatal(err)
+	}
+	locales := make([]*localeData, 0, len(supportedLocales))
+	for _, tag := range supportedLocales {
+		ld, err := g.buildLocale(tag)
+		if err != nil {
+			fatal(fmt.Errorf("%s: %w", tag, err))
+		}
+		locales = append(locales, ld)
+	}
+	if err := os.MkdirAll(*outDir, 0o755); err != nil {
+		fatal(err)
+	}
+	if err := g.writeData(filepath.Join(*outDir, "data.go"), locales); err != nil {
+		fatal(err)
+	}
+	if err := g.writeZones(filepath.Join(*outDir, "zones.go")); err != nil {
+		fatal(err)
+	}
+	if err := g.writeLocales(filepath.Join(*outDir, "locales.go"), locales); err != nil {
+		fatal(err)
+	}
+	fmt.Printf("gen: wrote tables for %d locales from CLDR %s\n", len(locales), cldrVersion)
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "gen:", err)
+	os.Exit(1)
+}
+
+type generator struct {
+	root          string
+	parents       map[string]string
+	likelySubtags map[string]string
+	weekFirstDay  map[string]string
+	weekMinDays   map[string]string
+	numberSystems map[string]map[string]any
+	metazoneInfo  map[string]any
+}
+
+func (g *generator) readJSON(rel string) (map[string]any, error) {
+	b, err := os.ReadFile(filepath.Join(g.root, rel))
+	if err != nil {
+		return nil, err
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return nil, fmt.Errorf("%s: %w", rel, err)
+	}
+	return v, nil
+}
+
+func (g *generator) loadSupplemental() error {
+	pl, err := g.readJSON("cldr-core/supplemental/parentLocales.json")
+	if err != nil {
+		return err
+	}
+	g.parents = map[string]string{}
+	for k, v := range dig(pl, "supplemental", "parentLocales", "parentLocale") {
+		if s, ok := v.(string); ok {
+			g.parents[k] = s
+		}
+	}
+	ls, err := g.readJSON("cldr-core/supplemental/likelySubtags.json")
+	if err != nil {
+		return err
+	}
+	g.likelySubtags = map[string]string{}
+	for k, v := range dig(ls, "supplemental", "likelySubtags") {
+		if s, ok := v.(string); ok {
+			g.likelySubtags[k] = s
+		}
+	}
+	wd, err := g.readJSON("cldr-core/supplemental/weekData.json")
+	if err != nil {
+		return err
+	}
+	g.weekFirstDay = strMap(dig(wd, "supplemental", "weekData", "firstDay"))
+	g.weekMinDays = strMap(dig(wd, "supplemental", "weekData", "minDays"))
+	ns, err := g.readJSON("cldr-core/supplemental/numberingSystems.json")
+	if err != nil {
+		return err
+	}
+	g.numberSystems = map[string]map[string]any{}
+	for k, v := range dig(ns, "supplemental", "numberingSystems") {
+		if m, ok := v.(map[string]any); ok {
+			g.numberSystems[k] = m
+		}
+	}
+	mz, err := g.readJSON("cldr-core/supplemental/metaZones.json")
+	if err != nil {
+		return err
+	}
+	g.metazoneInfo = dig(mz, "supplemental", "metaZones", "metazoneInfo", "timezone")
+	return nil
+}
+
+// chain returns the CLDR inheritance chain for a locale,
+// most specific first, ending at root.
+func (g *generator) chain(locale string) []string {
+	var out []string
+	loc := locale
+	for loc != "root" && loc != "" {
+		out = append(out, loc)
+		if p, ok := g.parents[loc]; ok {
+			loc = p
+			continue
+		}
+		if i := strings.LastIndex(loc, "-"); i > 0 {
+			loc = loc[:i]
+		} else {
+			loc = "root"
+		}
+	}
+	return append(out, "root")
+}
+
+// merged returns the deep-merged value of the given file
+// subtree along the locale inheritance chain. get extracts
+// the subtree from one locale's parsed file.
+func (g *generator) merged(locale, pkg, file string, get func(map[string]any) map[string]any) map[string]any {
+	merged := map[string]any{}
+	chain := g.chain(locale)
+	for i := len(chain) - 1; i >= 0; i-- {
+		loc := chain[i]
+		doc, err := g.readJSON(filepath.Join(pkg, "main", loc, file))
+		if err != nil {
+			continue // default-content locales have no file
+		}
+		sub := get(doc)
+		if sub != nil {
+			deepMerge(merged, sub)
+		}
+	}
+	return merged
+}
+
+func deepMerge(dst, src map[string]any) {
+	for k, v := range src {
+		if vm, ok := v.(map[string]any); ok {
+			if dm, ok := dst[k].(map[string]any); ok {
+				deepMerge(dm, vm)
+				continue
+			}
+		}
+		dst[k] = v
+	}
+}
+
+func dig(m map[string]any, path ...string) map[string]any {
+	cur := m
+	for _, p := range path {
+		next, ok := cur[p].(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = next
+	}
+	return cur
+}
+
+func strMap(m map[string]any) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if s, ok := v.(string); ok {
+			out[k] = s
+		}
+	}
+	return out
+}
+
+func str(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	s, _ := m[key].(string)
+	return s
+}
+
+// patternOf extracts a format pattern that may be a plain
+// string or an object with a "_pattern" member.
+func patternOf(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	switch v := m[key].(type) {
+	case string:
+		return v
+	case map[string]any:
+		return str(v, "_pattern")
+	}
+	return ""
+}
+
+type zoneNames struct {
+	LongStd, LongDst, ShortStd, ShortDst string
+}
+
+type metazoneNames struct {
+	LongStd, LongDst, LongGen    string
+	ShortStd, ShortDst, ShortGen string
+}
+
+type localeData struct {
+	Tag          string
+	Language     string
+	Script       string
+	Region       string
+	MonthsFormat [3][12]string // wide, abbreviated, narrow
+	MonthsStand  [3][12]string
+	DaysFormat   [4][7]string // wide, abbreviated, short, narrow; Sunday first
+	DaysStand    [4][7]string
+	ErasAbbr     [2]string
+	ErasNames    [2]string
+	ErasNarrow   [2]string
+	DayPeriods   [3][2]string // wide, abbreviated, narrow; am, pm
+	DateFormats  [4]string    // full, long, medium, short
+	TimeFormats  [4]string
+	DateTimeFmt  [4]string
+	HourFormat   string
+	GmtFormat    string
+	GmtZero      string
+	Digits       string
+	FirstDay     int // 0 = Sunday
+	MinDays      int
+	Metazones    map[string]metazoneNames
+	Zones        map[string]zoneNames
+}
+
+var monthKeys = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+var dayKeys = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+var widthKeys3 = []string{"wide", "abbreviated", "narrow"}
+var widthKeys4 = []string{"wide", "abbreviated", "short", "narrow"}
+var styleKeys = []string{"full", "long", "medium", "short"}
+
+func (g *generator) buildLocale(tag string) (*localeData, error) {
+	ld := &localeData{Tag: tag}
+	parts := strings.Split(tag, "-")
+	ld.Language = parts[0]
+	for _, p := range parts[1:] {
+		if len(p) == 4 {
+			ld.Script = p
+		} else if len(p) == 2 || len(p) == 3 {
+			ld.Region = p
+		}
+	}
+
+	greg := g.merged(tag, "cldr-dates-full", "ca-gregorian.json", func(doc map[string]any) map[string]any {
+		main := dig(doc, "main")
+		for _, v := range main {
+			if lm, ok := v.(map[string]any); ok {
+				return dig(lm, "dates", "calendars", "gregorian")
+			}
+		}
+		return nil
+	})
+	if greg == nil {
+		return nil, fmt.Errorf("no gregorian data")
+	}
+	months := dig(greg, "months")
+	for wi, w := range widthKeys3 {
+		fm := dig(months, "format", w)
+		sm := dig(months, "stand-alone", w)
+		for mi, mk := range monthKeys {
+			ld.MonthsFormat[wi][mi] = str(fm, mk)
+			ld.MonthsStand[wi][mi] = str(sm, mk)
+		}
+	}
+	days := dig(greg, "days")
+	for wi, w := range widthKeys4 {
+		fd := dig(days, "format", w)
+		sd := dig(days, "stand-alone", w)
+		for di, dk := range dayKeys {
+			ld.DaysFormat[wi][di] = str(fd, dk)
+			ld.DaysStand[wi][di] = str(sd, dk)
+		}
+	}
+	eras := dig(greg, "eras")
+	for i, k := range []string{"0", "1"} {
+		ld.ErasAbbr[i] = str(dig(eras, "eraAbbr"), k)
+		ld.ErasNames[i] = str(dig(eras, "eraNames"), k)
+		ld.ErasNarrow[i] = str(dig(eras, "eraNarrow"), k)
+	}
+	dp := dig(greg, "dayPeriods", "format")
+	for wi, w := range widthKeys3 {
+		ld.DayPeriods[wi][0] = str(dig(dp, w), "am")
+		ld.DayPeriods[wi][1] = str(dig(dp, w), "pm")
+	}
+	for si, sk := range styleKeys {
+		ld.DateFormats[si] = patternOf(dig(greg, "dateFormats"), sk)
+		ld.TimeFormats[si] = patternOf(dig(greg, "timeFormats"), sk)
+		ld.DateTimeFmt[si] = patternOf(dig(greg, "dateTimeFormats"), sk)
+	}
+
+	tzn := g.merged(tag, "cldr-dates-full", "timeZoneNames.json", func(doc map[string]any) map[string]any {
+		main := dig(doc, "main")
+		for _, v := range main {
+			if lm, ok := v.(map[string]any); ok {
+				return dig(lm, "dates", "timeZoneNames")
+			}
+		}
+		return nil
+	})
+	ld.HourFormat = str(tzn, "hourFormat")
+	ld.GmtFormat = str(tzn, "gmtFormat")
+	ld.GmtZero = str(tzn, "gmtZeroFormat")
+	if ld.GmtZero == "" {
+		ld.GmtZero = "GMT"
+	}
+	ld.Metazones = map[string]metazoneNames{}
+	for name, v := range dig(tzn, "metazone") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		ld.Metazones[name] = metazoneNames{
+			LongStd:  str(dig(m, "long"), "standard"),
+			LongDst:  str(dig(m, "long"), "daylight"),
+			LongGen:  str(dig(m, "long"), "generic"),
+			ShortStd: str(dig(m, "short"), "standard"),
+			ShortDst: str(dig(m, "short"), "daylight"),
+			ShortGen: str(dig(m, "short"), "generic"),
+		}
+	}
+	ld.Zones = map[string]zoneNames{}
+	collectZones(dig(tzn, "zone"), "", ld.Zones)
+
+	nums := g.merged(tag, "cldr-numbers-full", "numbers.json", func(doc map[string]any) map[string]any {
+		main := dig(doc, "main")
+		for _, v := range main {
+			if lm, ok := v.(map[string]any); ok {
+				return dig(lm, "numbers")
+			}
+		}
+		return nil
+	})
+	sys := str(nums, "defaultNumberingSystem")
+	if sys == "" {
+		sys = "latn"
+	}
+	ld.Digits = str(g.numberSystems[sys], "_digits")
+	if len([]rune(ld.Digits)) != 10 {
+		return nil, fmt.Errorf("numbering system %s: digits %q", sys, ld.Digits)
+	}
+
+	terr := ld.Region
+	if terr == "" {
+		terr = "001"
+	}
+	ld.FirstDay = dayIndex(weekVal(g.weekFirstDay, terr, "mon"))
+	ld.MinDays, _ = strconv.Atoi(weekVal(g.weekMinDays, terr, "1"))
+	return ld, nil
+}
+
+func weekVal(m map[string]string, terr, def string) string {
+	if v, ok := m[terr]; ok {
+		return v
+	}
+	if v, ok := m["001"]; ok {
+		return v
+	}
+	return def
+}
+
+func dayIndex(d string) int {
+	for i, k := range dayKeys {
+		if k == d {
+			return i
+		}
+	}
+	return 1
+}
+
+// collectZones walks the CLDR zone tree and records zones
+// carrying specific long or short names.
+func collectZones(node map[string]any, path string, out map[string]zoneNames) {
+	if node == nil {
+		return
+	}
+	if _, isZone := node["_type"]; isZone || node["long"] != nil || node["short"] != nil {
+		zn := zoneNames{
+			LongStd:  str(dig(node, "long"), "standard"),
+			LongDst:  str(dig(node, "long"), "daylight"),
+			ShortStd: str(dig(node, "short"), "standard"),
+			ShortDst: str(dig(node, "short"), "daylight"),
+		}
+		if zn != (zoneNames{}) {
+			out[path] = zn
+		}
+	}
+	for k, v := range node {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		if child, ok := v.(map[string]any); ok {
+			p := k
+			if path != "" {
+				p = path + "/" + k
+			}
+			collectZones(child, p, out)
+		}
+	}
+}
+
+// --- output ---
+
+const genHeader = "// Code generated by internal/gen from Unicode CLDR %s. DO NOT EDIT.\n\n"
+
+func q(s string) string { return strconv.Quote(s) }
+
+func writeFile(path, content string) error {
+	formatted, err := format.Source([]byte(content))
+	if err != nil {
+		return fmt.Errorf("format %s: %w", path, err)
+	}
+	return os.WriteFile(path, formatted, 0o644)
+}
+
+func (g *generator) writeData(path string, locales []*localeData) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, genHeader, cldrVersion)
+	b.WriteString("package cldrdata\n\n")
+	fmt.Fprintf(&b, "// CLDRVersion is the Unicode CLDR release the embedded\n// tables were generated from.\nconst CLDRVersion = %s\n\n", q(cldrVersion))
+	b.WriteString(`// Locale holds the resolved CLDR data for one supported
+// locale. Width indexes are 0=wide, 1=abbreviated,
+// 2=narrow (days add 2=short, 3=narrow). Style indexes
+// are 0=full, 1=long, 2=medium, 3=short.
+type Locale struct {
+	Tag          string
+	Language     string
+	Script       string
+	Region       string
+	MonthsFormat [3][12]string
+	MonthsStand  [3][12]string
+	DaysFormat   [4][7]string
+	DaysStand    [4][7]string
+	ErasAbbr     [2]string
+	ErasNames    [2]string
+	ErasNarrow   [2]string
+	DayPeriods   [3][2]string
+	DateFormats  [4]string
+	TimeFormats  [4]string
+	DateTimeFmt  [4]string
+	HourFormat   string
+	GmtFormat    string
+	GmtZero      string
+	Digits       string
+	FirstDay     int
+	MinDays      int
+	Metazones    map[string]MetazoneNames
+	Zones        map[string]ZoneNames
+}
+
+// ZoneNames holds zone-specific time zone names. Empty
+// fields mean CLDR carries no such name.
+type ZoneNames struct {
+	LongStd, LongDst, ShortStd, ShortDst string
+}
+
+// MetazoneNames holds metazone time zone names.
+type MetazoneNames struct {
+	LongStd, LongDst, LongGen    string
+	ShortStd, ShortDst, ShortGen string
+}
+
+`)
+	b.WriteString("// Locales maps each supported BCP 47 tag to its data.\nvar Locales = map[string]*Locale{\n")
+	for _, ld := range locales {
+		fmt.Fprintf(&b, "\t%s: {\n", q(ld.Tag))
+		fmt.Fprintf(&b, "\t\tTag: %s, Language: %s, Script: %s, Region: %s,\n", q(ld.Tag), q(ld.Language), q(ld.Script), q(ld.Region))
+		fmt.Fprintf(&b, "\t\tMonthsFormat: %s,\n", arr3x12(ld.MonthsFormat))
+		fmt.Fprintf(&b, "\t\tMonthsStand: %s,\n", arr3x12(ld.MonthsStand))
+		fmt.Fprintf(&b, "\t\tDaysFormat: %s,\n", arr4x7(ld.DaysFormat))
+		fmt.Fprintf(&b, "\t\tDaysStand: %s,\n", arr4x7(ld.DaysStand))
+		fmt.Fprintf(&b, "\t\tErasAbbr: %s, ErasNames: %s, ErasNarrow: %s,\n", arr2(ld.ErasAbbr), arr2(ld.ErasNames), arr2(ld.ErasNarrow))
+		fmt.Fprintf(&b, "\t\tDayPeriods: %s,\n", arr3x2(ld.DayPeriods))
+		fmt.Fprintf(&b, "\t\tDateFormats: %s,\n", arr4(ld.DateFormats))
+		fmt.Fprintf(&b, "\t\tTimeFormats: %s,\n", arr4(ld.TimeFormats))
+		fmt.Fprintf(&b, "\t\tDateTimeFmt: %s,\n", arr4(ld.DateTimeFmt))
+		fmt.Fprintf(&b, "\t\tHourFormat: %s, GmtFormat: %s, GmtZero: %s,\n", q(ld.HourFormat), q(ld.GmtFormat), q(ld.GmtZero))
+		fmt.Fprintf(&b, "\t\tDigits: %s, FirstDay: %d, MinDays: %d,\n", q(ld.Digits), ld.FirstDay, ld.MinDays)
+		b.WriteString("\t\tMetazones: map[string]MetazoneNames{\n")
+		for _, name := range sortedKeys(ld.Metazones) {
+			m := ld.Metazones[name]
+			fmt.Fprintf(&b, "\t\t\t%s: {%s, %s, %s, %s, %s, %s},\n", q(name), q(m.LongStd), q(m.LongDst), q(m.LongGen), q(m.ShortStd), q(m.ShortDst), q(m.ShortGen))
+		}
+		b.WriteString("\t\t},\n")
+		b.WriteString("\t\tZones: map[string]ZoneNames{\n")
+		for _, name := range sortedKeys(ld.Zones) {
+			z := ld.Zones[name]
+			fmt.Fprintf(&b, "\t\t\t%s: {%s, %s, %s, %s},\n", q(name), q(z.LongStd), q(z.LongDst), q(z.ShortStd), q(z.ShortDst))
+		}
+		b.WriteString("\t\t},\n\t},\n")
+	}
+	b.WriteString("}\n")
+	return writeFile(path, b.String())
+}
+
+func arr2(a [2]string) string { return fmt.Sprintf("[2]string{%s, %s}", q(a[0]), q(a[1])) }
+func arr4(a [4]string) string {
+	return fmt.Sprintf("[4]string{%s, %s, %s, %s}", q(a[0]), q(a[1]), q(a[2]), q(a[3]))
+}
+func arr3x12(a [3][12]string) string {
+	var rows []string
+	for _, r := range a {
+		var cells []string
+		for _, c := range r {
+			cells = append(cells, q(c))
+		}
+		rows = append(rows, "{"+strings.Join(cells, ", ")+"}")
+	}
+	return "[3][12]string{" + strings.Join(rows, ", ") + "}"
+}
+func arr4x7(a [4][7]string) string {
+	var rows []string
+	for _, r := range a {
+		var cells []string
+		for _, c := range r {
+			cells = append(cells, q(c))
+		}
+		rows = append(rows, "{"+strings.Join(cells, ", ")+"}")
+	}
+	return "[4][7]string{" + strings.Join(rows, ", ") + "}"
+}
+func arr3x2(a [3][2]string) string {
+	var rows []string
+	for _, r := range a {
+		rows = append(rows, fmt.Sprintf("{%s, %s}", q(r[0]), q(r[1])))
+	}
+	return "[3][2]string{" + strings.Join(rows, ", ") + "}"
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// writeZones emits the zone-to-metazone mapping.
+func (g *generator) writeZones(path string) error {
+	type period struct {
+		mzone string
+		from  int64 // unix seconds, valid if hasFrom
+		to    int64
+	}
+	zones := map[string][]period{}
+	var walk func(node map[string]any, p string)
+	walk = func(node map[string]any, p string) {
+		for k, v := range node {
+			np := k
+			if p != "" {
+				np = p + "/" + k
+			}
+			switch vv := v.(type) {
+			case map[string]any:
+				walk(vv, np)
+			case []any:
+				var ps []period
+				for _, item := range vv {
+					im, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					um := dig(im, "usesMetazone")
+					pr := period{mzone: str(um, "_mzone"), from: -1 << 62, to: 1<<62 - 1}
+					if f := str(um, "_from"); f != "" {
+						pr.from = parseCLDRTime(f)
+					}
+					if t := str(um, "_to"); t != "" {
+						pr.to = parseCLDRTime(t)
+					}
+					ps = append(ps, pr)
+				}
+				sort.Slice(ps, func(i, j int) bool { return ps[i].from < ps[j].from })
+				zones[np] = ps
+			}
+		}
+	}
+	walk(g.metazoneInfo, "")
+
+	var b strings.Builder
+	fmt.Fprintf(&b, genHeader, cldrVersion)
+	b.WriteString("package cldrdata\n\n")
+	b.WriteString(`// MetazonePeriod records that a time zone used a
+// metazone during [From, To) in Unix seconds (UTC).
+type MetazonePeriod struct {
+	Metazone string
+	From     int64
+	To       int64
+}
+
+// ZoneMetazones maps IANA time zone names to their
+// metazone periods, sorted by From.
+var ZoneMetazones = map[string][]MetazonePeriod{
+`)
+	for _, z := range sortedKeys(zones) {
+		var cells []string
+		for _, p := range zones[z] {
+			cells = append(cells, fmt.Sprintf("{%s, %d, %d}", q(p.mzone), p.from, p.to))
+		}
+		fmt.Fprintf(&b, "\t%s: {%s},\n", q(z), strings.Join(cells, ", "))
+	}
+	b.WriteString("}\n")
+	return writeFile(path, b.String())
+}
+
+func parseCLDRTime(s string) int64 {
+	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05"} {
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			return t.Unix()
+		}
+	}
+	return 0
+}
+
+// writeLocales emits the likely-subtag subset needed to
+// maximize tags in supported languages.
+func (g *generator) writeLocales(path string, locales []*localeData) error {
+	langs := map[string]bool{}
+	for _, ld := range locales {
+		langs[ld.Language] = true
+	}
+	subset := map[string]string{}
+	for k, v := range g.likelySubtags {
+		lang := k
+		if i := strings.Index(k, "_"); i > 0 {
+			lang = k[:i]
+		}
+		if langs[lang] || k == "und" {
+			subset[k] = v
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, genHeader, cldrVersion)
+	b.WriteString("package cldrdata\n\n")
+	b.WriteString("// LikelySubtags maps partial tags (underscore form)\n// to maximized tags, for supported languages.\nvar LikelySubtags = map[string]string{\n")
+	for _, k := range sortedKeys(subset) {
+		fmt.Fprintf(&b, "\t%s: %s,\n", q(k), q(subset[k]))
+	}
+	b.WriteString("}\n")
+	return writeFile(path, b.String())
+}
