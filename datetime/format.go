@@ -1130,16 +1130,28 @@ func (f *Formatter) gmtOffset(off int, long bool) string {
 	if long && len(hour) < 2 {
 		hour = "0" + hour
 	}
+	// The suffix is the literal text after the minute
+	// field of the hour-format pattern; some locales
+	// carry a bidi mark there (he negative offsets end
+	// with U+200E).
+	suffix := ""
+	if mi := strings.LastIndex(pat, "m"); mi >= 0 {
+		suffix = pat[mi+1:]
+	}
 	var b strings.Builder
 	b.WriteString(sign)
 	b.WriteString(f.digits(hour))
 	if long || m != 0 || s != 0 {
 		b.WriteString(sep)
 		b.WriteString(f.digits(fmt.Sprintf("%02d", m)))
-	}
-	if s != 0 {
-		b.WriteString(sep)
-		b.WriteString(f.digits(fmt.Sprintf("%02d", s)))
+		if s != 0 {
+			b.WriteString(sep)
+			b.WriteString(f.digits(fmt.Sprintf("%02d", s)))
+		}
+		// The hour-format suffix applies only when the
+		// minute field renders; the short form with
+		// zero minutes drops it with the field.
+		b.WriteString(suffix)
 	}
 	return b.String()
 }
