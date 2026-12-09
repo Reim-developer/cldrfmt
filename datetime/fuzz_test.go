@@ -38,6 +38,23 @@ func FuzzParse(f *testing.F) {
 		{"ja-JP", "y年M月d日 EEEE"},
 		{"en-US", "yyyy-MM-dd HH:mm:ss.SSS XXX"},
 		{"en-US", "Y-'W'ww-e"},
+		{"th-TH", "yyyy-MM-dd HH:mm:ss"},
+		{"ja-JP-u-ca-japanese", "GGGG y-MM-dd HH:mm:ss"},
+		{"zh-TW-u-ca-roc", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-persian", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-islamic", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-islamic-civil", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-islamic-tbla", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-islamic-rgsa", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-islamic-umalqura", "yyyy-MM-dd HH:mm:ss"},
+		{"he-IL-u-ca-hebrew", "yyyy-MMMM-dd HH:mm:ss"},
+		{"zh-CN-u-ca-chinese", "yyyy-MMMM-dd HH:mm:ss"},
+		{"en-US-u-ca-coptic", "yyyy-MM-dd HH:mm:ss"},
+		{"am-ET-u-ca-ethiopic", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-indian", "yyyy-MM-dd HH:mm:ss"},
+		{"en-US-u-ca-iso8601", "Y-'W'ww-e HH:mm:ss"},
+		{"en-US-u-ca-chinese", "EEEE, MMMM d, y U"},
+		{"ja-JP-u-ca-japanese", "EEEE, MMMM d, y U"},
 	} {
 		formatter, err := datetime.Compile(locale.MustParse(c.loc), c.pattern)
 		if err != nil {
@@ -87,6 +104,17 @@ func FuzzParseRoundTrip(f *testing.F) {
 		{"en-US", "yyyy-MM-dd HH:mm:ss XXX", "Asia/Ho_Chi_Minh"},
 		{"en-US", "yyyy-DDD HH:mm", "UTC"},
 		{"ja-JP", "y年M月d日 HH:mm", "Asia/Tokyo"},
+		{"th-TH", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"ja-JP-u-ca-japanese", "G yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"zh-TW-u-ca-roc", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"en-US-u-ca-persian", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"en-US-u-ca-islamic-civil", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"he-IL-u-ca-hebrew", "yyyy-MMMM-dd HH:mm:ss", "UTC"},
+		{"zh-CN-u-ca-chinese", "yyyy-MMMM-dd HH:mm:ss", "UTC"},
+		{"en-US-u-ca-coptic", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"am-ET-u-ca-ethiopic", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"en-US-u-ca-indian", "yyyy-MM-dd HH:mm:ss", "UTC"},
+		{"en-US-u-ca-iso8601", "yyyy-MM-dd HH:mm:ss", "UTC"},
 	} {
 		formatter, err := datetime.Compile(locale.MustParse(c.loc), c.pattern)
 		if err != nil {
