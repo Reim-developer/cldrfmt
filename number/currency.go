@@ -87,10 +87,11 @@ func resolveCurrency(loc locale.Locale, data *cldrdata.NumberData, code string) 
 	return cur, nil
 }
 
-// text returns the currency text for a ¤ count: 1 and 5
+// text returns the currency text for a ¤ count: 1
 // symbol, 2 ISO code, 3 plural name selected on
-// selection (the plain rendered value), 4 narrow
-// symbol.
+// selection (the plain rendered value), 5 narrow
+// symbol. Counts 4 and 6 or more render the
+// replacement character U+FFFD, matching ICU.
 func (c *currency) text(loc locale.Locale, count int, selection string) string {
 	switch count {
 	case 2:
@@ -114,13 +115,15 @@ func (c *currency) text(loc locale.Locale, count int, selection string) string {
 			return c.name
 		}
 		return c.code
-	case 4:
+	case 5:
 		if c.narrow != "" {
 			return c.narrow
 		}
 		return c.symbol
-	default:
+	case 1:
 		return c.symbol
+	default:
+		return "\uFFFD"
 	}
 }
 

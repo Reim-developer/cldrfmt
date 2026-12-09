@@ -218,9 +218,17 @@ func TestCurrency(t *testing.T) {
 	if got := name0.Format(1); got != "Japanese yen\u00a01" {
 		t.Errorf("plural name v=0 = %q", got)
 	}
-	narrow := mustCompile(t, "en-US", "¤¤¤¤#,##0.00", number.WithCurrency("USD"))
+	narrow := mustCompile(t, "en-US", "¤¤¤¤¤#,##0.00", number.WithCurrency("USD"))
 	if got := narrow.Format(1); got != "$1.00" {
 		t.Errorf("narrow = %q", got)
+	}
+	quad := mustCompile(t, "en-US", "¤¤¤¤#,##0.00", number.WithCurrency("USD"))
+	if got := quad.Format(1); got != "\uFFFD1.00" {
+		t.Errorf("four currency signs = %q, want replacement character", got)
+	}
+	six := mustCompile(t, "en-US", "¤¤¤¤¤¤#,##0.00", number.WithCurrency("USD"))
+	if got := six.Format(1); got != "\uFFFD1.00" {
+		t.Errorf("six currency signs = %q, want replacement character", got)
 	}
 	def, _ := number.NewCurrency(en, "")
 	if got := def.Format(1); got != "$1.00" {
@@ -308,7 +316,7 @@ func TestDecimalStringAndBig(t *testing.T) {
 }
 
 func TestPatternErrors(t *testing.T) {
-	bad := []string{"#,,##0", "#,##0,", "#.0#0", "0#", "#E#", "#E5", "#,##0.00.0", "'abc", "#,##0;(#,##0);x", "¤¤¤¤¤¤#,##0", "#,##0¤.00", "#,##0*", "@0", "#,##0x0"}
+	bad := []string{"#,,##0", "#,##0,", "#.0#0", "0#", "#E#", "#E5", "#,##0.00.0", "'abc", "#,##0;(#,##0);x", "#,##0¤.00", "#,##0*", "@0", "0@", "@#@", "@@@.@@@", "#,##0x0"}
 	for _, p := range bad {
 		_, err := number.Compile(locale.MustParse("en-US"), p)
 		if err == nil {

@@ -71,7 +71,10 @@ func generateCases() []testCase {
 		"#,##0;(#,##0)", "+#,##0;-#,##0", "0.00%", "0.0‰", "*x#,##0", "'a'*x#,##0.00",
 		"#,##0*x", "0.05", "#,##5", "¤#,##0.00", "¤¤#,##0.00", "¤¤¤#,##0.00",
 		"¤#,##0.00;(¤#,##0.00)", "0.00E0", "##0.###E0", "#E0", "000E0", ".00E0", "5E0",
-		"#,##0.###;(#,##0.###)", "0.000", "#,##0.0#"}
+		"#,##0.###;(#,##0.###)", "0.000", "#,##0.0#",
+		"@@@", "@@@#", "@@", "@", "#@@@", "@@@.##", "@@@.000", "@@@.0#", "#,@@@",
+		"@@#", "@#", "##@@", "@@@E0", "@@@E00", "@@@E+0", "@@@%", "@@@;(@@@)",
+		".##", ".00", "#,##0.00¤", "¤¤¤¤#,##0.00", "¤¤¤¤¤#,##0.00", "¤¤¤¤¤¤#,##0.00"}
 	customValues := []string{"0", "1", "12.345", "-12.5", "1234.567", "999999", "0.5", "2.675", "9999", "0.001"}
 	compactValues := []string{"0", "-0.0", "1", "999", "999.9", "1000", "1049", "1050", "1234",
 		"2100", "2450", "9999", "99999", "999499", "999500", "999950", "998500", "1e6", "2e6",
@@ -200,7 +203,9 @@ func formatGo(c testCase) (string, error) {
 	case "COMPACT_CUR_LONG":
 		f, err = number.NewCompactCurrency(loc, number.CompactLong, c.currency)
 	case "NARROW":
-		pattern := strings.Replace(cldrdata.Numbers[c.locale].CurrencyPattern, "¤", "¤¤¤¤", 1)
+		// The narrow currency symbol is the ¤ count 5
+		// form; count 4 renders U+FFFD in ICU.
+		pattern := strings.Replace(cldrdata.Numbers[c.locale].CurrencyPattern, "¤", "¤¤¤¤¤", 1)
 		f, err = number.Compile(loc, pattern, number.WithCurrency(c.currency))
 	default:
 		return "", fmt.Errorf("unknown kind %s", c.kind)

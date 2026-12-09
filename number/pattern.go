@@ -65,6 +65,12 @@ type compiledPattern struct {
 	maxFrac int
 	hasDot  bool
 
+	// minSig and maxSig are the significant-digit
+	// bounds of an @ pattern; zero when the pattern is
+	// not a significant-digit pattern.
+	minSig int
+	maxSig int
+
 	grouping  bool
 	primary   int
 	secondary int
@@ -95,6 +101,9 @@ type subpattern struct {
 	maxFrac int
 	hasDot  bool
 	hasNum  bool
+
+	minSig int
+	maxSig int
 
 	grouping  bool
 	primary   int
@@ -146,6 +155,8 @@ func compilePattern(pattern string) (*compiledPattern, error) {
 		minFrac:          pos.minFrac,
 		maxFrac:          pos.maxFrac,
 		hasDot:           pos.hasDot,
+		minSig:           pos.minSig,
+		maxSig:           pos.maxSig,
 		grouping:         pos.grouping,
 		primary:          pos.primary,
 		secondary:        pos.secondary,
@@ -277,6 +288,7 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 	var intDigits, fracDigits strings.Builder // '0'-'9' chars only, for the increment
 	seenZeroClassInt := false
 	seenHashFrac := false
+	seenHashAfterAt := false
 	hasIncrementDigit := false
 	inFrac := false
 	lastComma := false
@@ -307,9 +319,6 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 				continue
 			case r == '¤':
 				n := countRunes(text[i:], '¤')
-				if n > 5 {
-					return nil, &PatternError{full, off, "too many currency signs"}
-				}
 				sp.hasCurrency = true
 				addAffix(affix{kind: affixCurrency, count: n})
 				i += n * size
@@ -324,9 +333,7 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 				addAffix(affix{kind: affixPlus})
 			case r == '-':
 				addAffix(affix{kind: affixMinus})
-			case r == '@':
-				return nil, &PatternError{full, off, "significant-digit patterns (@) are not supported"}
-			case isPatternDigit(r) || r == '#' || r == '.' || r == ',':
+			case isPatternDigit(r) || r == '#' || r == '.' || r == ',' || r == '@':
 				flushLit()
 				state = stateNumeric
 				sp.hasNum = true
@@ -338,9 +345,28 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 		case stateNumeric:
 			switch {
 			case r == '¤':
-				return nil, &PatternError{full, off, "currency sign inside numeric part"}
+				// A currency sign ends the numeric part
+				// and begins the suffix, as in
+				// "#,##0.00¤".
+				state = stateSuffix
+				continue // reprocess in suffix state
 			case r == '@':
-				return nil, &PatternError{full, off, "significant-digit patterns (@) are not supported"}
+				if inFrac {
+					return nil, &PatternError{full, off, "significant-digit sign in fraction part"}
+				}
+				if seenZeroClassInt {
+					return nil, &PatternError{full, off, "cannot mix 0 and @"}
+				}
+				if seenHashAfterAt {
+					return nil, &PatternError{full, off, "cannot nest # inside of a run of @"}
+				}
+				lastComma = false
+				sp.numericChars++
+				sp.minSig++
+				sp.maxSig++
+				sp.maxInt++
+				intPart.WriteRune(r)
+				digitAfterComma++
 			case r == 'E' && !inFrac || r == 'E':
 				// Exponent: E, optional '+', one or more '0'.
 				j := i + size
@@ -413,7 +439,16 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 						if seenZeroClassInt {
 							return nil, &PatternError{full, off, "# cannot follow a digit in the integer part"}
 						}
+						if sp.minSig > 0 {
+							// A # after the @ run raises the
+							// maximum significant digits.
+							sp.maxSig++
+							seenHashAfterAt = true
+						}
 					} else {
+						if sp.minSig > 0 {
+							return nil, &PatternError{full, off, "cannot mix @ and 0"}
+						}
 						seenZeroClassInt = true
 						sp.minInt++
 						intDigits.WriteRune(r)
@@ -460,9 +495,6 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 				continue
 			case r == '¤':
 				n := countRunes(text[i:], '¤')
-				if n > 5 {
-					return nil, &PatternError{full, off, "too many currency signs"}
-				}
 				sp.hasCurrency = true
 				addAffix(affix{kind: affixCurrency, count: n})
 				i += n * size
@@ -478,7 +510,7 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 			case r == '-':
 				addAffix(affix{kind: affixMinus})
 			case r == '@':
-				return nil, &PatternError{full, off, "significant-digit patterns (@) are not supported"}
+				return nil, &PatternError{full, off, "significant-digit sign in suffix"}
 			case isPatternDigit(r) || r == '#' || r == '.' || r == ',':
 				return nil, &PatternError{full, off, "unquoted special character in suffix"}
 			default:
@@ -505,9 +537,39 @@ func parseSubpattern(full, text string, base int) (*subpattern, error) {
 			}
 		}
 	}
+	if sp.minSig > 0 {
+		// Significant-digit patterns: the fraction part
+		// contributes no digit bounds. A required
+		// fraction digit (a '0' in the fraction part)
+		// drops the minimum integer digits to zero, as
+		// in "@@@.00" rendering 0.5 as ".500"; otherwise
+		// one integer digit is required. The scientific
+		// exponent interval is one digit.
+		if sp.minFrac > 0 {
+			sp.minInt = 0
+			sp.minFrac = 1
+		} else {
+			sp.minInt = 1
+			sp.minFrac = 0
+		}
+		sp.maxInt = 1
+	}
 	if !sp.hasNum {
 		sp.minInt = 1
 		sp.maxFrac = 0
+	}
+	if !sp.scientific && sp.minSig == 0 && sp.minInt == 0 && sp.minFrac == 0 && sp.hasNum {
+		// ICU requires at least one digit somewhere: a
+		// pattern with integer-part digits gets one
+		// minimum integer digit ("#.##"), while a
+		// pattern with an empty integer part gets one
+		// minimum fraction digit (".##" renders 0 as
+		// ".0").
+		if sp.maxInt > 0 || sp.maxFrac == 0 {
+			sp.minInt = 1
+		} else {
+			sp.minFrac = 1
+		}
 	}
 	if sp.scientific && sp.minInt == 0 && sp.maxFrac == 0 && sp.minFrac == 0 {
 		sp.sciUnlimited = true

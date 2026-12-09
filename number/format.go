@@ -35,7 +35,7 @@ func (f *Formatter) formatSpecial(kind specialKind) string {
 		neg = true
 	}
 	if f.kind == kindCompact {
-		return f.assembleCompact(num, neg, "")
+		return f.assembleCompact(num, neg, "", false)
 	}
 	return f.assemble(num, neg, "")
 }
@@ -84,6 +84,9 @@ func (f *Formatter) formatPattern(d decimal) string {
 // number segment.
 func (f *Formatter) renderPlain(d decimal) renderedNumber {
 	cp := f.compiled
+	if cp.minSig > 0 {
+		return f.renderSignificant(d)
+	}
 	minFrac, maxFrac := f.effectiveFrac()
 	if inc := f.effectiveIncrement(); inc != nil {
 		d = d.roundIncrement(*inc, f.rounding)
@@ -113,6 +116,56 @@ func (f *Formatter) renderPlain(d decimal) renderedNumber {
 		intDisplayed = groupDigits(intDisplayed, cp.primary, cp.secondary, f.groupSep)
 	}
 
+	var b strings.Builder
+	b.WriteString(f.shape(intDisplayed))
+	if len(fracStr) > 0 || (cp.hasDot && cp.maxFrac == 0) {
+		b.WriteString(f.decimalSep)
+		b.WriteString(f.shape(fracStr))
+	}
+	return renderedNumber{text: b.String(), selection: selection}
+}
+
+// renderSignificant renders a significant-digit (@)
+// pattern: the value is rounded to at most maxSig
+// significant digits, then padded with trailing zeros
+// to at least minSig significant digits.
+func (f *Formatter) renderSignificant(d decimal) renderedNumber {
+	cp := f.compiled
+	d = d.roundSig(cp.maxSig, f.rounding)
+	var intStr, fracStr string
+	sigCount := 0
+	if d.isZero() {
+		intStr = "0"
+		fracStr = strings.Repeat("0", cp.minSig-1)
+		sigCount = cp.minSig
+	} else {
+		digits := d.digits
+		exp := d.exp
+		for len(digits) < cp.minSig {
+			digits += "0"
+			exp--
+		}
+		sigCount = len(digits)
+		intStr, fracStr = splitIntFrac(decimal{neg: d.neg, digits: digits, exp: exp})
+		for len(fracStr) > 0 && sigCount > cp.minSig && strings.HasSuffix(fracStr, "0") {
+			fracStr = fracStr[:len(fracStr)-1]
+			sigCount--
+		}
+	}
+	selection := intStr
+	if len(fracStr) > 0 {
+		selection = intStr + "." + fracStr
+	}
+	intDisplayed := intStr
+	for len(intDisplayed) < cp.minInt {
+		intDisplayed = "0" + intDisplayed
+	}
+	if cp.minInt == 0 && !d.isZero() && len(fracStr) > 0 && intStr == "0" {
+		intDisplayed = ""
+	}
+	if cp.grouping && intDisplayed != "" && len(intDisplayed) >= cp.primary+f.data.MinGroupingDigits {
+		intDisplayed = groupDigits(intDisplayed, cp.primary, cp.secondary, f.groupSep)
+	}
 	var b strings.Builder
 	b.WriteString(f.shape(intDisplayed))
 	if len(fracStr) > 0 || (cp.hasDot && cp.maxFrac == 0) {
@@ -171,7 +224,10 @@ func (f *Formatter) renderScientific(d decimal) renderedNumber {
 		sigMin = 1
 	}
 	sigMax := 0 // 0 = unlimited
-	if cp.sciUnlimited {
+	if cp.minSig > 0 {
+		sigMin = cp.minSig
+		sigMax = cp.maxSig
+	} else if cp.sciUnlimited {
 		sigMax = 0
 	} else if cp.minInt == 0 && cp.minFrac == 0 {
 		if cp.maxFrac > 0 {
