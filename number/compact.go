@@ -2,6 +2,8 @@ package number
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Reim-developer/cldrfmt/internal/cldrdata"
 )
@@ -15,7 +17,7 @@ import (
 // magnitude re-selects the pattern (999500 -> 1M).
 func (f *Formatter) formatCompact(d decimal) string {
 	if d.isZero() {
-		return f.assembleCompact(f.shape("0"), d.neg, "0")
+		return f.assembleCompact(f.shape("0"), d.neg, "0", false)
 	}
 	table := f.compactTable()
 	magnitudeExp := d.magnitude()
@@ -28,18 +30,22 @@ func (f *Formatter) formatCompact(d decimal) string {
 			magnitudeExp = roundedMagnitude
 			continue
 		}
-		number := f.renderCompactNumber(scaled, cats, ok)
+		number, signHandled := f.renderCompactNumber(scaled, cats, ok, d.neg)
 		selection := plainString(scaled.digits, scaled.exp)
-		return f.assembleCompact(number, d.neg, selection)
+		return f.assembleCompact(number, d.neg && !signHandled, selection, ok)
 	}
 	// Unreachable in practice: magnitude bumps settle in
 	// at most two iterations.
 	scaled := d.roundSig(max(2, d.magnitude()+1), f.rounding)
-	return f.assembleCompact(f.renderCompactNumber(scaled, nil, false), d.neg, plainString(scaled.digits, scaled.exp))
+	number, _ := f.renderCompactNumber(scaled, nil, false, d.neg)
+	return f.assembleCompact(number, d.neg, plainString(scaled.digits, scaled.exp), false)
 }
 
 func (f *Formatter) compactTable() cldrdata.CompactPatterns {
-	if f.compactCurrency || f.compactStyle == CompactShort {
+	if f.compactCurrency {
+		return f.data.CurrencyCompact
+	}
+	if f.compactStyle == CompactShort {
 		return f.data.CompactShort
 	}
 	return f.data.CompactLong
@@ -69,7 +75,7 @@ func (f *Formatter) compactPattern(table cldrdata.CompactPatterns, magnitudeExp 
 			break
 		}
 	}
-	if base == "0" {
+	if pos, _, _ := splitCompactSubpatterns(base); pos == "0" {
 		return nil, 0, false
 	}
 	zeros := countCompactZeros(base)
@@ -108,25 +114,57 @@ func scaledIsOne(scaled decimal) bool {
 	return scaled.exp+(len(scaled.digits)-len(digits)) == 0
 }
 
+// countCompactZeros counts the unquoted '0' digits of
+// the positive subpattern; a negative subpattern after
+// ';' (for example sw "elfu 0;elfu -0") does not
+// contribute to the divisor.
 func countCompactZeros(pattern string) int {
+	pos, _, _ := splitCompactSubpatterns(pattern)
 	n := 0
-	for i := 0; i < len(pattern); i++ {
-		if pattern[i] == '0' {
+	for i := 0; i < len(pos); i++ {
+		if pos[i] == '\'' {
+			if j := skipQuoted(pos, i); j > 0 {
+				i = j - 1
+				continue
+			}
+		}
+		if pos[i] == '0' {
 			n++
 		}
 	}
 	return n
 }
 
+// splitCompactSubpatterns splits a compact pattern on
+// the unquoted ';' into positive and negative
+// subpatterns.
+func splitCompactSubpatterns(pattern string) (pos, neg string, hasNeg bool) {
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\'' {
+			if j := skipQuoted(pattern, i); j > 0 {
+				i = j - 1
+				continue
+			}
+		}
+		if pattern[i] == ';' {
+			return pattern[:i], pattern[i+1:], true
+		}
+	}
+	return pattern, "", false
+}
+
 // renderCompactNumber renders the scaled value with the
 // compact pattern chosen by plural category, or plainly
-// (grouped) for the fallback.
-func (f *Formatter) renderCompactNumber(scaled decimal, cats map[string]string, ok bool) string {
+// (grouped) for the fallback. The second result reports
+// whether a negative subpattern already carries the
+// sign, as in sw "elfu -1.2".
+func (f *Formatter) renderCompactNumber(scaled decimal, cats map[string]string, ok bool, neg bool) (string, bool) {
 	intStr, fracStr := splitIntFrac(scaled)
 	if !ok {
-		return f.renderCompactPlain(intStr, fracStr)
+		return f.renderCompactPlain(intStr, fracStr), false
 	}
 	selection := plainString(scaled.digits, scaled.exp)
+	cat := f.compactCategory(selection)
 	pattern := ""
 	// An exact-count pattern (CLDR count-1, for example
 	// French "mille") applies when the rounded scaled
@@ -134,22 +172,115 @@ func (f *Formatter) renderCompactNumber(scaled decimal, cats map[string]string, 
 	// selection.
 	if p, ok := cats["1"]; ok && scaledIsOne(scaled) {
 		pattern = p
+		cat = "1"
 	} else {
-		pattern = cats[f.compactCategory(selection)]
+		pattern = cats[cat]
 	}
 	if pattern == "" {
 		pattern = cats["other"]
+		cat = "other"
 	}
-	if pattern == "" || pattern == "0" {
-		return f.renderCompactPlain(intStr, fracStr)
+	// Currency compact patterns carry an
+	// alphaNextToNumber variant for alphabetic
+	// currency symbols (for example "CHF" next to the
+	// number takes a no-break space).
+	alphaApplied := false
+	if f.compactCurrency && f.currencyAlpha() {
+		if alt := cats[cat+"-alpha"]; alt != "" {
+			pattern = alt
+			alphaApplied = true
+		}
 	}
-	prefix, suffix, hasZero := splitCompactPattern(pattern)
+	if pattern == "" {
+		return f.renderCompactPlain(intStr, fracStr), false
+	}
+	pos, negPart, hasNeg := splitCompactSubpatterns(pattern)
+	chosen := pos
+	signHandled := false
+	if neg && hasNeg {
+		chosen = negPart
+		signHandled = true
+	}
+	if chosen == "0" {
+		return f.renderCompactPlain(intStr, fracStr), false
+	}
+	prefix, suffix, hasZero := splitCompactPattern(chosen)
 	if !hasZero {
 		// Exact-count pattern such as Italian "mille":
 		// the pattern text replaces the number.
-		return prefix + suffix
+		return f.compactAffixText(prefix, selection, signHandled), signHandled
 	}
-	return prefix + f.renderCompactPlain(intStr, fracStr) + suffix
+	number := f.renderCompactPlain(intStr, fracStr)
+	prefixText := f.compactAffixText(prefix, selection, signHandled)
+	suffixText := f.compactAffixText(suffix, selection, signHandled)
+	if f.compactCurrency && !alphaApplied {
+		// Currency spacing inserts at a ¤ boundary
+		// adjacent to the number, as in id-ID "Rp"
+		// taking a no-break space. An applied
+		// alphaNextToNumber variant already carries
+		// the space.
+		if strings.HasSuffix(prefix, "¤") {
+			n := 0
+			for s := prefix; strings.HasSuffix(s, "¤"); s = s[:len(s)-len("¤")] {
+				n++
+			}
+			prefixText += spacingInsert(f.data, true, f.currency.text(f.loc, n, selection), number)
+		}
+		if strings.HasPrefix(suffix, "¤") {
+			suffixText = spacingInsert(f.data, false, f.currency.text(f.loc, countRunes(suffix, '¤'), selection), number) + suffixText
+		}
+	}
+	return prefixText + number + suffixText, signHandled
+}
+
+// currencyAlpha reports whether the currency symbol
+// consists entirely of letters, selecting
+// alphaNextToNumber compact pattern variants. A mixed
+// symbol such as "US$" is not alphabetic.
+func (f *Formatter) currencyAlpha() bool {
+	if f.currency == nil || f.currency.symbol == "" {
+		return false
+	}
+	for _, r := range f.currency.symbol {
+		if !unicode.IsLetter(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// compactAffixText renders a compact pattern affix:
+// quoted literals resolve, ¤ runs become currency
+// text, and in a negative subpattern '-' becomes the
+// locale minus sign.
+func (f *Formatter) compactAffixText(s, selection string, negative bool) string {
+	var b strings.Builder
+	i := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == '\'':
+			j := skipQuoted(s, i)
+			if j < 0 {
+				b.WriteString(s[i:])
+				i = len(s)
+				continue
+			}
+			b.WriteString(unquote(s[i:j]))
+			i = j
+		case r == '¤' && f.currency != nil:
+			n := countRunes(s[i:], '¤')
+			b.WriteString(f.currency.text(f.loc, n, selection))
+			i += n * size
+		case r == '-' && negative:
+			b.WriteString(f.data.Symbols.Minus)
+			i += size
+		default:
+			b.WriteRune(r)
+			i += size
+		}
+	}
+	return b.String()
 }
 
 func (f *Formatter) renderCompactPlain(intStr, fracStr string) string {
@@ -178,50 +309,45 @@ func (f *Formatter) compactGrouping() (primary, secondary int) {
 	return f.compactPrimary, f.compactSecondary
 }
 
-// splitCompactPattern splits a compact pattern into the
-// literal prefix before the first '0' and the suffix
-// after the last '0', resolving quoted literals.
+// splitCompactPattern splits a compact subpattern into
+// the raw prefix before the first unquoted '0' and the
+// raw suffix after the last unquoted '0'. Quoted
+// literals and ¤ runs stay in the affixes for
+// compactAffixText to resolve.
 func splitCompactPattern(pattern string) (prefix, suffix string, hasZero bool) {
-	first := strings.IndexByte(pattern, '0')
-	if first < 0 {
-		return unquoteCompact(pattern), "", false
-	}
-	last := strings.LastIndexByte(pattern, '0')
-	return unquoteCompact(pattern[:first]), unquoteCompact(pattern[last+1:]), true
-}
-
-func unquoteCompact(s string) string {
-	if !strings.Contains(s, "'") {
-		return s
-	}
-	var b strings.Builder
-	i := 0
-	for i < len(s) {
-		if s[i] == '\'' {
-			j := skipQuoted(s, i)
-			if j < 0 {
-				b.WriteString(s[i:])
-				break
+	first, last := -1, -1
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\'' {
+			if j := skipQuoted(pattern, i); j > 0 {
+				i = j - 1
+				continue
 			}
-			b.WriteString(unquote(s[i:j]))
-			i = j
-			continue
 		}
-		b.WriteByte(s[i])
-		i++
+		if pattern[i] == '0' {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
 	}
-	return b.String()
+	if first < 0 {
+		return pattern, "", false
+	}
+	return pattern[:first], pattern[last+1:], true
 }
 
-// assembleCompact joins a compact number with currency
-// affixes (for currency compact) and sign handling:
-// negatives prepend the minus sign before the prefix.
-func (f *Formatter) assembleCompact(number string, neg bool, selection string) string {
-	if !f.compactCurrency {
-		if neg {
-			return f.data.Symbols.Minus + number
-		}
-		return number
+// assembleCompact joins a compact number with sign
+// handling. When a compact pattern applied, the number
+// text already carries the currency affixes from the
+// pattern, and a negative value prepends the minus
+// sign. The fallback (below the compact magnitudes)
+// uses the standard currency pattern affixes.
+func (f *Formatter) assembleCompact(number string, neg bool, selection string, patternApplied bool) string {
+	if f.compactCurrency && !patternApplied {
+		return f.assembleAffixes(f.compactPrefix, f.compactSuffix, number, neg, selection, padNone, 0, 0)
 	}
-	return f.assembleAffixes(f.compactPrefix, f.compactSuffix, number, neg, selection, padNone, 0, 0)
+	if neg {
+		return f.data.Symbols.Minus + number
+	}
+	return number
 }
