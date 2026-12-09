@@ -24,6 +24,9 @@ var (
 	// ErrInvalidDirection reports a direction that the
 	// called form does not accept.
 	ErrInvalidDirection = errors.New("relativetime: invalid direction")
+	// ErrInvalidWeekday reports a weekday outside
+	// Sunday through Saturday.
+	ErrInvalidWeekday = errors.New("relativetime: invalid weekday")
 )
 
 // Style selects a CLDR relative time width.
@@ -123,6 +126,37 @@ func (d Direction) relativeKey() (int, bool) {
 	return 0, false
 }
 
+// Weekday is a day of the week. The values match
+// time.Weekday, Sunday first.
+type Weekday int
+
+// Days of the week.
+const (
+	Sunday Weekday = iota
+	Monday
+	Tuesday
+	Wednesday
+	Thursday
+	Friday
+	Saturday
+)
+
+var weekdayNames = [...]string{
+	"Sunday", "Monday", "Tuesday", "Wednesday",
+	"Thursday", "Friday", "Saturday",
+}
+
+// String returns the English weekday name, for example
+// "Sunday".
+func (w Weekday) String() string {
+	if !w.valid() {
+		return "Sunday"
+	}
+	return weekdayNames[w]
+}
+
+func (w Weekday) valid() bool { return w >= Sunday && w <= Saturday }
+
 // Formatter formats relative time spans for one locale
 // and style. A Formatter is safe for concurrent use.
 type Formatter struct {
@@ -132,8 +166,10 @@ type Formatter struct {
 	// Fallback unit data for narrower styles, in
 	// fallback order (narrow falls back to short, then
 	// long; short falls back to long).
-	fallback [][8]cldrdata.RelativeUnit
-	num      *numberFormat
+	fallback        [][8]cldrdata.RelativeUnit
+	weekdays        [7]cldrdata.RelativeUnit
+	weekdayFallback [][7]cldrdata.RelativeUnit
+	num             *numberFormat
 }
 
 // New returns a Formatter for the locale and style.
@@ -151,6 +187,12 @@ func New(loc locale.Locale, style Style) (*Formatter, error) {
 	f := &Formatter{loc: loc, style: style, units: rt[style]}
 	for s := style - 1; s >= Long; s-- {
 		f.fallback = append(f.fallback, rt[s])
+	}
+	if rw, ok := cldrdata.RelativeWeekdays[loc.Tag()]; ok {
+		f.weekdays = rw[style]
+		for s := style - 1; s >= Long; s-- {
+			f.weekdayFallback = append(f.weekdayFallback, rw[s])
+		}
 	}
 	f.num = newNumberFormat(loc)
 	return f, nil
@@ -275,6 +317,72 @@ func (f *Formatter) UnitDisplayName(unit Unit) (string, error) {
 		return "", fmt.Errorf("%w: %d", ErrInvalidUnit, int(unit))
 	}
 	return f.displayName(unit), nil
+}
+
+// FormatWeekday returns the CLDR absolute weekday form
+// for the direction: Last, This, and Next return the
+// relative forms for -1, 0, and 1 ("last Sunday",
+// "this Sunday", "next Sunday"), and Plain returns the
+// weekday name at the Formatter's style ("Sunday").
+// Last2 and Next2 have no weekday forms and report
+// false. The second result reports whether a form
+// exists. This mirrors ICU
+// format(Direction, AbsoluteUnit) for the weekday
+// absolute units SUNDAY through SATURDAY. CLDR carries
+// numeric weekday patterns ("in {0} Sundays"), but ICU
+// exposes no numeric weekday unit, and neither does
+// this package.
+func (f *Formatter) FormatWeekday(dir Direction, wd Weekday) (string, bool, error) {
+	if !wd.valid() {
+		return "", false, fmt.Errorf("%w: %d", ErrInvalidWeekday, int(wd))
+	}
+	if !dir.valid() {
+		return "", false, fmt.Errorf("%w: %d", ErrInvalidDirection, int(dir))
+	}
+	if dir == Plain {
+		return f.weekdayName(wd), true, nil
+	}
+	key, _ := dir.relativeKey()
+	s, ok := f.weekdayForm(wd, key)
+	return s, ok, nil
+}
+
+// WeekdayDisplayName returns the weekday name at the
+// Formatter's style, for example "Sunday" or "Sun.".
+func (f *Formatter) WeekdayDisplayName(wd Weekday) (string, error) {
+	if !wd.valid() {
+		return "", fmt.Errorf("%w: %d", ErrInvalidWeekday, int(wd))
+	}
+	return f.weekdayName(wd), nil
+}
+
+// weekdayName returns the format-form weekday name at
+// the Formatter's style width: wide for Long,
+// abbreviated for Short, narrow for Narrow.
+func (f *Formatter) weekdayName(wd Weekday) string {
+	width := 0
+	switch f.style {
+	case Short:
+		width = 1
+	case Narrow:
+		width = 3
+	}
+	return f.loc.Data().DaysFormat[width][wd]
+}
+
+// weekdayForm returns the CLDR relative weekday form
+// for the relative type, falling back through wider
+// styles as CLDR width inheritance prescribes.
+func (f *Formatter) weekdayForm(wd Weekday, key int) (string, bool) {
+	if s, ok := f.weekdays[wd].Relative[key]; ok {
+		return s, true
+	}
+	for _, fb := range f.weekdayFallback {
+		if s, ok := fb[wd].Relative[key]; ok {
+			return s, true
+		}
+	}
+	return "", false
 }
 
 // isPast reports whether the numeric and auto forms
