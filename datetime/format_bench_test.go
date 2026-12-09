@@ -42,3 +42,45 @@ func BenchmarkFormatDate(b *testing.B) {
 		_, _ = datetime.FormatDate(loc, datetime.Full, tm)
 	}
 }
+
+func BenchmarkParse(b *testing.B) {
+	f, err := datetime.Compile(locale.MustParse("en-US"), "EEEE, MMMM d, y h:mm:ss a")
+	if err != nil {
+		b.Fatal(err)
+	}
+	const s = "Wednesday, December 9, 2026 1:30:45 PM"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := f.Parse(s); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkParseNumeric(b *testing.B) {
+	f, err := datetime.Compile(locale.MustParse("en-US"), "yyyy-MM-dd HH:mm:ss")
+	if err != nil {
+		b.Fatal(err)
+	}
+	const s = "2026-12-09 13:30:45"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := f.Parse(s); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkParseZone(b *testing.B) {
+	f, err := datetime.Compile(locale.MustParse("en-US"), "yyyy-MM-dd HH:mm zzzz")
+	if err != nil {
+		b.Fatal(err)
+	}
+	const s = "2026-12-09 08:30 Eastern Standard Time"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := f.Parse(s); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
