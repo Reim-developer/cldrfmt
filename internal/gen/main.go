@@ -74,6 +74,18 @@ func main() {
 	if err := g.writeLocales(filepath.Join(*outDir, "locales.go"), locales); err != nil {
 		fatal(err)
 	}
+	if err := g.writePlural(filepath.Join(*outDir, "plural.go"), locales); err != nil {
+		fatal(err)
+	}
+	if err := g.writeNumbers(filepath.Join(*outDir, "numbers.go"), locales); err != nil {
+		fatal(err)
+	}
+	if err := g.writeRelative(filepath.Join(*outDir, "relativetime.go"), locales); err != nil {
+		fatal(err)
+	}
+	if err := g.writeSkeleton(filepath.Join(*outDir, "skeleton.go"), locales); err != nil {
+		fatal(err)
+	}
 	fmt.Printf("gen: wrote tables for %d locales from CLDR %s\n", len(locales), cldrVersion)
 }
 
