@@ -31,6 +31,20 @@ type CurrencyInfo struct {
 	Plural map[string]string
 }
 
+// CurrencySpacing holds the CLDR currency spacing
+// rules: when the currency symbol matches CurrencyMatch
+// (a UnicodeSet pattern) and the adjacent digit side
+// matches SurroundingMatch, InsertBetween is inserted
+// between the symbol and the number.
+type CurrencySpacing struct {
+	BeforeCurrencyMatch    string
+	BeforeSurroundingMatch string
+	BeforeInsert           string
+	AfterCurrencyMatch     string
+	AfterSurroundingMatch  string
+	AfterInsert            string
+}
+
 // NumberData holds the resolved CLDR number formatting
 // data for one locale.
 type NumberData struct {
@@ -45,6 +59,7 @@ type NumberData struct {
 	CurrencyCompact   CompactPatterns
 	MinGroupingDigits int
 	DefaultCurrency   string
+	CurrencySpacing   CurrencySpacing
 	Currencies        map[string]CurrencyInfo
 }
 
@@ -147,6 +162,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 thousand", "other": "0 thousand"}, "10000": {"one": "00 thousand", "other": "00 thousand"}, "100000": {"one": "000 thousand", "other": "000 thousand"}, "1000000": {"one": "0 million", "other": "0 million"}, "10000000": {"one": "00 million", "other": "00 million"}, "100000000": {"one": "000 million", "other": "000 million"}, "1000000000": {"one": "0 billion", "other": "0 billion"}, "10000000000": {"one": "00 billion", "other": "00 billion"}, "100000000000": {"one": "000 billion", "other": "000 billion"}, "1000000000000": {"one": "0 trillion", "other": "0 trillion"}, "10000000000000": {"one": "00 trillion", "other": "00 trillion"}, "100000000000000": {"one": "000 trillion", "other": "000 trillion"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "USD",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Andorran Peseta", Plural: map[string]string{"one": "Andorran peseta", "other": "Andorran pesetas"}},
 			"AED": {Symbol: "AED", Narrow: "", Name: "United Arab Emirates Dirham", Plural: map[string]string{"one": "UAE dirham", "other": "UAE dirhams"}},
@@ -463,6 +479,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 thousand", "other": "0 thousand"}, "10000": {"one": "00 thousand", "other": "00 thousand"}, "100000": {"one": "000 thousand", "other": "000 thousand"}, "1000000": {"one": "0 million", "other": "0 million"}, "10000000": {"one": "00 million", "other": "00 million"}, "100000000": {"one": "000 million", "other": "000 million"}, "1000000000": {"one": "0 billion", "other": "0 billion"}, "10000000000": {"one": "00 billion", "other": "00 billion"}, "100000000000": {"one": "000 billion", "other": "000 billion"}, "1000000000000": {"one": "0 trillion", "other": "0 trillion"}, "10000000000000": {"one": "00 trillion", "other": "00 trillion"}, "100000000000000": {"one": "000 trillion", "other": "000 trillion"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "GBP",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Andorran Peseta", Plural: map[string]string{"one": "Andorran peseta", "other": "Andorran pesetas"}},
 			"AED": {Symbol: "AED", Narrow: "", Name: "United Arab Emirates Dirham", Plural: map[string]string{"one": "UAE dirham", "other": "UAE dirhams"}},
@@ -779,6 +796,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"other": "0 nghìn"}, "10000": {"other": "00 nghìn"}, "100000": {"other": "000 nghìn"}, "1000000": {"other": "0 triệu"}, "10000000": {"other": "00 triệu"}, "100000000": {"other": "000 triệu"}, "1000000000": {"other": "0 tỷ"}, "10000000000": {"other": "00 tỷ"}, "100000000000": {"other": "000 tỷ"}, "1000000000000": {"other": "0 nghìn tỷ"}, "10000000000000": {"other": "00 nghìn tỷ"}, "100000000000000": {"other": "000 nghìn tỷ"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "VND",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Đồng Peseta của Andora", Plural: map[string]string{"other": "Đồng Peseta của Andora"}},
 			"AED": {Symbol: "", Narrow: "", Name: "Dirham UAE", Plural: map[string]string{"other": "dirham UAE"}},
@@ -1088,6 +1106,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 Tausend", "other": "0 Tausend"}, "10000": {"one": "00 Tausend", "other": "00 Tausend"}, "100000": {"one": "000 Tausend", "other": "000 Tausend"}, "1000000": {"one": "0 Million", "other": "0 Millionen"}, "10000000": {"one": "00 Millionen", "other": "00 Millionen"}, "100000000": {"one": "000 Millionen", "other": "000 Millionen"}, "1000000000": {"one": "0 Milliarde", "other": "0 Milliarden"}, "10000000000": {"one": "00 Milliarden", "other": "00 Milliarden"}, "100000000000": {"one": "000 Milliarden", "other": "000 Milliarden"}, "1000000000000": {"one": "0 Billion", "other": "0 Billionen"}, "10000000000000": {"one": "00 Billionen", "other": "00 Billionen"}, "100000000000000": {"one": "000 Billionen", "other": "000 Billionen"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "EUR",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Andorranische Pesete", Plural: map[string]string{"one": "Andorranische Pesete", "other": "Andorranische Peseten"}},
 			"AED": {Symbol: "", Narrow: "", Name: "VAE-Dirham", Plural: map[string]string{"other": "VAE-Dirham"}},
@@ -1402,6 +1421,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 millier", "other": "0 mille"}, "10000": {"one": "00 mille", "other": "00 mille"}, "100000": {"one": "000 mille", "other": "000 mille"}, "1000000": {"one": "0 million", "other": "0 millions"}, "10000000": {"one": "00 million", "other": "00 millions"}, "100000000": {"one": "000 million", "other": "000 millions"}, "1000000000": {"one": "0 milliard", "other": "0 milliards"}, "10000000000": {"one": "00 milliard", "other": "00 milliards"}, "100000000000": {"one": "000 milliard", "other": "000 milliards"}, "1000000000000": {"one": "0 billion", "other": "0 billions"}, "10000000000000": {"one": "00 billion", "other": "00 billions"}, "100000000000000": {"one": "000 billion", "other": "000 billions"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "EUR",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "peseta andorrane", Plural: map[string]string{"one": "peseta andorrane", "other": "pesetas andorranes"}},
 			"AED": {Symbol: "", Narrow: "", Name: "dirham des Émirats arabes unis", Plural: map[string]string{"one": "dirham des Émirats arabes unis", "other": "dirhams des Émirats arabes unis"}},
@@ -1696,6 +1716,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 mil", "other": "0 mil"}, "10000": {"one": "00 mil", "other": "00 mil"}, "100000": {"one": "000 mil", "other": "000 mil"}, "1000000": {"one": "0 millón", "other": "0 millones"}, "10000000": {"one": "00 millones", "other": "00 millones"}, "100000000": {"one": "000 millones", "other": "000 millones"}, "1000000000": {"one": "0 mil millones", "other": "0 mil millones"}, "10000000000": {"one": "00 mil millones", "other": "00 mil millones"}, "100000000000": {"one": "000 mil millones", "other": "000 mil millones"}, "1000000000000": {"one": "0 billón", "other": "0 billones"}, "10000000000000": {"one": "00 billones", "other": "00 billones"}, "100000000000000": {"one": "000 billones", "other": "000 billones"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 2, DefaultCurrency: "EUR",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "peseta andorrana", Plural: map[string]string{"one": "peseta andorrana", "other": "pesetas andorranas"}},
 			"AED": {Symbol: "", Narrow: "", Name: "dírham de los Emiratos Árabes Unidos", Plural: map[string]string{"one": "dírham de los Emiratos Árabes Unidos", "other": "dírhams de los Emiratos Árabes Unidos"}},
@@ -1989,6 +2010,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "mille", "other": "0 mila"}, "10000": {"one": "00 mila", "other": "00 mila"}, "100000": {"one": "000 mila", "other": "000 mila"}, "1000000": {"one": "0 milione", "other": "0 milioni"}, "10000000": {"one": "00 milioni", "other": "00 milioni"}, "100000000": {"one": "000 milioni", "other": "000 milioni"}, "1000000000": {"one": "0 miliardo", "other": "0 miliardi"}, "10000000000": {"one": "00 miliardi", "other": "00 miliardi"}, "100000000000": {"one": "000 miliardi", "other": "000 miliardi"}, "1000000000000": {"one": "0 mille miliardi", "other": "0 mila miliardi"}, "10000000000000": {"one": "00 mila miliardi", "other": "00 mila miliardi"}, "100000000000000": {"one": "000 mila miliardi", "other": "000 mila miliardi"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 2, DefaultCurrency: "EUR",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "peseta andorrana", Plural: map[string]string{"other": "peseta andorrana"}},
 			"AED": {Symbol: "", Narrow: "", Name: "dirham degli Emirati Arabi Uniti", Plural: map[string]string{"one": "dirham degli EAU", "other": "dirham degli EAU"}},
@@ -2276,6 +2298,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 mil", "other": "0 mil"}, "10000": {"one": "00 mil", "other": "00 mil"}, "100000": {"one": "000 mil", "other": "000 mil"}, "1000000": {"one": "0 milhão", "other": "0 milhões"}, "10000000": {"one": "00 milhão", "other": "00 milhões"}, "100000000": {"one": "000 milhão", "other": "000 milhões"}, "1000000000": {"one": "0 bilhão", "other": "0 bilhões"}, "10000000000": {"one": "00 bilhão", "other": "00 bilhões"}, "100000000000": {"one": "000 bilhão", "other": "000 bilhões"}, "1000000000000": {"one": "0 trilhão", "other": "0 trilhões"}, "10000000000000": {"one": "00 trilhão", "other": "00 trilhões"}, "100000000000000": {"one": "000 trilhão", "other": "000 trilhões"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "BRL",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Peseta de Andorra", Plural: map[string]string{"one": "Peseta de Andorra", "other": "Pesetas de Andorra"}},
 			"AED": {Symbol: "", Narrow: "", Name: "Dirham dos Emirados Árabes Unidos", Plural: map[string]string{"one": "Dirham dos EAU", "other": "Dirhams dos EAU"}},
@@ -2587,6 +2610,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 тысяча", "few": "0 тысячи", "many": "0 тысяч", "other": "0 тысячи"}, "10000": {"one": "00 тысяча", "few": "00 тысячи", "many": "00 тысяч", "other": "00 тысячи"}, "100000": {"one": "000 тысяча", "few": "000 тысячи", "many": "000 тысяч", "other": "000 тысячи"}, "1000000": {"one": "0 миллион", "few": "0 миллиона", "many": "0 миллионов", "other": "0 миллиона"}, "10000000": {"one": "00 миллион", "few": "00 миллиона", "many": "00 миллионов", "other": "00 миллиона"}, "100000000": {"one": "000 миллион", "few": "000 миллиона", "many": "000 миллионов", "other": "000 миллиона"}, "1000000000": {"one": "0 миллиард", "few": "0 миллиарда", "many": "0 миллиардов", "other": "0 миллиарда"}, "10000000000": {"one": "00 миллиард", "few": "00 миллиарда", "many": "00 миллиардов", "other": "00 миллиарда"}, "100000000000": {"one": "000 миллиард", "few": "000 миллиарда", "many": "000 миллиардов", "other": "000 миллиарда"}, "1000000000000": {"one": "0 триллион", "few": "0 триллиона", "many": "0 триллионов", "other": "0 триллиона"}, "10000000000000": {"one": "00 триллион", "few": "00 триллиона", "many": "00 триллионов", "other": "00 триллиона"}, "100000000000000": {"one": "000 триллион", "few": "000 триллиона", "many": "000 триллионов", "other": "000 триллиона"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "RUB",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Андоррская песета", Plural: map[string]string{"one": "андоррская песета", "few": "андоррские песеты", "many": "андоррских песет", "other": "андоррских песет"}},
 			"AED": {Symbol: "", Narrow: "", Name: "дирхам ОАЭ", Plural: map[string]string{"one": "дирхам ОАЭ", "few": "дирхама ОАЭ", "many": "дирхамов ОАЭ", "other": "дирхама ОАЭ"}},
@@ -2879,6 +2903,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 тисяча", "few": "0 тисячі", "many": "0 тисяч", "other": "0 тисячі"}, "10000": {"one": "00 тисяча", "few": "00 тисячі", "many": "00 тисяч", "other": "00 тисячі"}, "100000": {"one": "000 тисяча", "few": "000 тисячі", "many": "000 тисяч", "other": "000 тисячі"}, "1000000": {"one": "0 мільйон", "few": "0 мільйони", "many": "0 мільйонів", "other": "0 мільйона"}, "10000000": {"one": "00 мільйон", "few": "00 мільйони", "many": "00 мільйонів", "other": "00 мільйона"}, "100000000": {"one": "000 мільйон", "few": "000 мільйони", "many": "000 мільйонів", "other": "000 мільйона"}, "1000000000": {"one": "0 мільярд", "few": "0 мільярди", "many": "0 мільярдів", "other": "0 мільярда"}, "10000000000": {"one": "00 мільярд", "few": "00 мільярди", "many": "00 мільярдів", "other": "00 мільярда"}, "100000000000": {"one": "000 мільярд", "few": "000 мільярди", "many": "000 мільярдів", "other": "000 мільярда"}, "1000000000000": {"one": "0 трильйон", "few": "0 трильйони", "many": "0 трильйонів", "other": "0 трильйона"}, "10000000000000": {"one": "00 трильйон", "few": "00 трильйони", "many": "00 трильйонів", "other": "00 трильйона"}, "100000000000000": {"one": "000 трильйон", "few": "000 трильйони", "many": "000 трильйонів", "other": "000 трильйона"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "UAH",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "андоррська песета", Plural: map[string]string{"one": "андоррська песета", "few": "андоррські песети", "many": "андоррських песет", "other": "андоррських песет"}},
 			"AED": {Symbol: "", Narrow: "", Name: "дирхам ОАЕ", Plural: map[string]string{"one": "дирхам ОАЕ", "few": "дирхами ОАЕ", "many": "дирхамів ОАЕ", "other": "дирхама ОАЕ"}},
@@ -3171,6 +3196,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 tysiąc", "few": "0 tysiące", "many": "0 tysięcy", "other": "0 tysiąca"}, "10000": {"one": "00 tysiąc", "few": "00 tysiące", "many": "00 tysięcy", "other": "00 tysiąca"}, "100000": {"one": "000 tysiąc", "few": "000 tysiące", "many": "000 tysięcy", "other": "000 tysiąca"}, "1000000": {"one": "0 milion", "few": "0 miliony", "many": "0 milionów", "other": "0 miliona"}, "10000000": {"one": "00 milion", "few": "00 miliony", "many": "00 milionów", "other": "00 miliona"}, "100000000": {"one": "000 milion", "few": "000 miliony", "many": "000 milionów", "other": "000 miliona"}, "1000000000": {"one": "0 miliard", "few": "0 miliardy", "many": "0 miliardów", "other": "0 miliarda"}, "10000000000": {"one": "00 miliard", "few": "00 miliardy", "many": "00 miliardów", "other": "00 miliarda"}, "100000000000": {"one": "000 miliard", "few": "000 miliardy", "many": "000 miliardów", "other": "000 miliarda"}, "1000000000000": {"one": "0 bilion", "few": "0 biliony", "many": "0 bilionów", "other": "0 biliona"}, "10000000000000": {"one": "00 bilion", "few": "00 biliony", "many": "00 bilionów", "other": "00 biliona"}, "100000000000000": {"one": "000 bilion", "few": "000 biliony", "many": "000 bilionów", "other": "000 biliona"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 2, DefaultCurrency: "PLN",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "peseta andorska", Plural: map[string]string{"one": "peseta andorska", "few": "pesety andorskie", "many": "peset andorskich", "other": "peseta andorska"}},
 			"AED": {Symbol: "", Narrow: "", Name: "dirham ZEA", Plural: map[string]string{"one": "dirham ZEA", "few": "dirhamy ZEA", "many": "dirhamów ZEA", "other": "dirhama ZEA"}},
@@ -3451,6 +3477,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 duizend", "other": "0 duizend"}, "10000": {"one": "00 duizend", "other": "00 duizend"}, "100000": {"one": "000 duizend", "other": "000 duizend"}, "1000000": {"one": "0 miljoen", "other": "0 miljoen"}, "10000000": {"one": "00 miljoen", "other": "00 miljoen"}, "100000000": {"one": "000 miljoen", "other": "000 miljoen"}, "1000000000": {"one": "0 miljard", "other": "0 miljard"}, "10000000000": {"one": "00 miljard", "other": "00 miljard"}, "100000000000": {"one": "000 miljard", "other": "000 miljard"}, "1000000000000": {"one": "0 biljoen", "other": "0 biljoen"}, "10000000000000": {"one": "00 biljoen", "other": "00 biljoen"}, "100000000000000": {"one": "000 biljoen", "other": "000 biljoen"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "EUR",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "Andorrese peseta", Plural: map[string]string{"other": "Andorrese peseta"}},
 			"AED": {Symbol: "", Narrow: "", Name: "Verenigde Arabische Emiraten-dirham", Plural: map[string]string{"one": "VAE-dirham", "other": "VAE-dirham"}},
@@ -3767,6 +3794,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 tusen", "other": "0 tusen"}, "10000": {"one": "00 tusen", "other": "00 tusen"}, "100000": {"one": "000 tusen", "other": "000 tusen"}, "1000000": {"one": "0 miljon", "other": "0 miljoner"}, "10000000": {"one": "00 miljon", "other": "00 miljoner"}, "100000000": {"one": "000 miljoner", "other": "000 miljoner"}, "1000000000": {"one": "0 miljard", "other": "0 miljarder"}, "10000000000": {"one": "00 miljarder", "other": "00 miljarder"}, "100000000000": {"one": "000 miljarder", "other": "000 miljarder"}, "1000000000000": {"one": "0 biljon", "other": "0 biljoner"}, "10000000000000": {"one": "00 biljoner", "other": "00 biljoner"}, "100000000000000": {"one": "000 biljoner", "other": "000 biljoner"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "SEK",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "andorransk peseta", Plural: map[string]string{"one": "andorransk peseta", "other": "andorranska pesetas"}},
 			"AED": {Symbol: "", Narrow: "", Name: "emiratisk dirham", Plural: map[string]string{"other": "emiratisk dirham"}},
@@ -4082,6 +4110,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"other": "0"}, "10000": {"other": "0万"}, "100000": {"other": "00万"}, "1000000": {"other": "000万"}, "10000000": {"other": "0000万"}, "100000000": {"other": "0億"}, "1000000000": {"other": "00億"}, "10000000000": {"other": "000億"}, "100000000000": {"other": "0000億"}, "1000000000000": {"other": "0兆"}, "10000000000000": {"other": "00兆"}, "100000000000000": {"other": "000兆"}, "1000000000000000": {"other": "0000兆"}, "10000000000000000": {"other": "0京"}, "100000000000000000": {"other": "00京"}, "1000000000000000000": {"other": "000京"}, "10000000000000000000": {"other": "0000京"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "JPY",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "アンドラ ペセタ", Plural: map[string]string{"other": "アンドラ ペセタ"}},
 			"AED": {Symbol: "", Narrow: "", Name: "アラブ首長国連邦ディルハム", Plural: map[string]string{"other": "UAE ディルハム"}},
@@ -4396,6 +4425,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"other": "0천"}, "10000": {"other": "0만"}, "100000": {"other": "00만"}, "1000000": {"other": "000만"}, "10000000": {"other": "0000만"}, "100000000": {"other": "0억"}, "1000000000": {"other": "00억"}, "10000000000": {"other": "000억"}, "100000000000": {"other": "0000억"}, "1000000000000": {"other": "0조"}, "10000000000000": {"other": "00조"}, "100000000000000": {"other": "000조"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "KRW",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "안도라 페세타", Plural: map[string]string{"other": "안도라 페세타"}},
 			"AED": {Symbol: "", Narrow: "", Name: "아랍에미리트 디르함", Plural: map[string]string{"other": "아랍에미리트 디르함"}},
@@ -4701,6 +4731,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"other": "0"}, "10000": {"other": "0万"}, "100000": {"other": "00万"}, "1000000": {"other": "000万"}, "10000000": {"other": "0000万"}, "100000000": {"other": "0亿"}, "1000000000": {"other": "00亿"}, "10000000000": {"other": "000亿"}, "100000000000": {"other": "0000亿"}, "1000000000000": {"other": "0万亿"}, "10000000000000": {"other": "00万亿"}, "100000000000000": {"other": "000万亿"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "CNY",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "安道尔比塞塔", Plural: map[string]string{"other": "安道尔比塞塔"}},
 			"AED": {Symbol: "", Narrow: "", Name: "阿联酋迪拉姆", Plural: map[string]string{"other": "阿联酋迪拉姆"}},
@@ -5017,6 +5048,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"other": "0"}, "10000": {"other": "0萬"}, "100000": {"other": "00萬"}, "1000000": {"other": "000萬"}, "10000000": {"other": "0000萬"}, "100000000": {"other": "0億"}, "1000000000": {"other": "00億"}, "10000000000": {"other": "000億"}, "100000000000": {"other": "0000億"}, "1000000000000": {"other": "0兆"}, "10000000000000": {"other": "00兆"}, "100000000000000": {"other": "000兆"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "TWD",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "安道爾陪士特", Plural: map[string]string{"other": "安道爾陪士特"}},
 			"AED": {Symbol: "", Narrow: "", Name: "阿拉伯聯合大公國迪爾汗", Plural: map[string]string{"other": "阿拉伯聯合大公國迪爾汗"}},
@@ -5331,6 +5363,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"zero": "0 ألف", "one": "0 ألف", "two": "0 ألف", "few": "0 آلاف", "many": "0 ألف", "other": "0 ألف"}, "10000": {"zero": "00 ألف", "one": "00 ألف", "two": "00 ألف", "few": "00 ألف", "many": "00 ألف", "other": "00 ألف"}, "100000": {"zero": "000 ألف", "one": "000 ألف", "two": "000 ألف", "few": "000 ألف", "many": "000 ألف", "other": "000 ألف"}, "1000000": {"zero": "0 مليون", "one": "0 مليون", "two": "0 مليون", "few": "0 ملايين", "many": "0 مليون", "other": "0 مليون"}, "10000000": {"zero": "00 مليون", "one": "00 مليون", "two": "00 مليون", "few": "00 ملايين", "many": "00 مليون", "other": "00 مليون"}, "100000000": {"zero": "000 مليون", "one": "000 مليون", "two": "000 مليون", "few": "000 مليون", "many": "000 مليون", "other": "000 مليون"}, "1000000000": {"zero": "0 مليار", "one": "0 مليار", "two": "0 مليار", "few": "0 مليار", "many": "0 مليار", "other": "0 مليار"}, "10000000000": {"zero": "00 مليار", "one": "00 مليار", "two": "00 مليار", "few": "00 مليار", "many": "00 مليار", "other": "00 مليار"}, "100000000000": {"zero": "000 مليار", "one": "000 مليار", "two": "000 مليار", "few": "000 مليار", "many": "000 مليار", "other": "000 مليار"}, "1000000000000": {"zero": "0 ترليون", "one": "0 ترليون", "two": "0 ترليون", "few": "0 ترليون", "many": "0 ترليون", "other": "0 ترليون"}, "10000000000000": {"zero": "00 ترليون", "one": "00 ترليون", "two": "00 ترليون", "few": "00 ترليون", "many": "00 ترليون", "other": "00 ترليون"}, "100000000000000": {"zero": "000 ترليون", "one": "000 ترليون", "two": "000 ترليون", "few": "000 ترليون", "many": "000 ترليون", "other": "000 ترليون"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "EGP",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "بيستا أندوري", Plural: map[string]string{"other": "بيستا أندوري"}},
 			"AED": {Symbol: "د.إ.\u200f", Narrow: "", Name: "درهم إماراتي", Plural: map[string]string{"other": "درهم إماراتي"}},
@@ -5603,6 +5636,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"one": "0 हज़ार", "other": "0 हज़ार"}, "10000": {"one": "00 हज़ार", "other": "00 हज़ार"}, "100000": {"one": "0 लाख", "other": "0 लाख"}, "1000000": {"one": "00 लाख", "other": "00 लाख"}, "10000000": {"one": "0 करोड़", "other": "0 करोड़"}, "100000000": {"one": "00 करोड़", "other": "00 करोड़"}, "1000000000": {"one": "0 अरब", "other": "0 अरब"}, "10000000000": {"one": "00 अरब", "other": "00 अरब"}, "100000000000": {"one": "0 खरब", "other": "0 खरब"}, "1000000000000": {"one": "00 खरब", "other": "00 खरब"}, "10000000000000": {"one": "000 खरब", "other": "000 खरब"}, "100000000000000": {"one": "0000 खरब", "other": "0000 खरब"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "INR",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"AED": {Symbol: "", Narrow: "", Name: "संयुक्त अरब अमीरात दिरहम", Plural: map[string]string{"one": "संयुक्त अरब अमीरात दिरहम", "other": "संयुक्त अरब अमीरात दिरहम"}},
 			"AFA": {Symbol: "", Narrow: "", Name: "अफगानी (1927–2002)", Plural: map[string]string{"other": "अफगानी (1927–2002)"}},
@@ -5806,6 +5840,7 @@ var Numbers = map[string]*NumberData{
 		CompactLong:       CompactPatterns{"1000": {"other": "0 พัน"}, "10000": {"other": "0 หมื่น"}, "100000": {"other": "0 แสน"}, "1000000": {"other": "0 ล้าน"}, "10000000": {"other": "00 ล้าน"}, "100000000": {"other": "000 ล้าน"}, "1000000000": {"other": "0 พันล้าน"}, "10000000000": {"other": "0 หมื่นล้าน"}, "100000000000": {"other": "0 แสนล้าน"}, "1000000000000": {"other": "0 ล้านล้าน"}, "10000000000000": {"other": "00 ล้านล้าน"}, "100000000000000": {"other": "000 ล้านล้าน"}},
 		CurrencyCompact:   nil,
 		MinGroupingDigits: 1, DefaultCurrency: "THB",
+		CurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: "[[:^S:]&[:^Z:]]", BeforeSurroundingMatch: "[:digit:]", BeforeInsert: "\u00a0", AfterCurrencyMatch: "[[:^S:]&[:^Z:]]", AfterSurroundingMatch: "[:digit:]", AfterInsert: "\u00a0"},
 		Currencies: map[string]CurrencyInfo{
 			"ADP": {Symbol: "", Narrow: "", Name: "เปเซตาอันดอร์รา", Plural: map[string]string{"other": "เปเซตาอันดอร์รา"}},
 			"AED": {Symbol: "", Narrow: "", Name: "เดอร์แฮมสหรัฐอาหรับเอมิเรตส์", Plural: map[string]string{"other": "เดอร์แฮมสหรัฐอาหรับเอมิเรตส์"}},

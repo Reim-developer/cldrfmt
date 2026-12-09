@@ -128,6 +128,20 @@ type CurrencyInfo struct {
 	Plural map[string]string
 }
 
+// CurrencySpacing holds the CLDR currency spacing
+// rules: when the currency symbol matches CurrencyMatch
+// (a UnicodeSet pattern) and the adjacent digit side
+// matches SurroundingMatch, InsertBetween is inserted
+// between the symbol and the number.
+type CurrencySpacing struct {
+	BeforeCurrencyMatch    string
+	BeforeSurroundingMatch string
+	BeforeInsert           string
+	AfterCurrencyMatch     string
+	AfterSurroundingMatch  string
+	AfterInsert            string
+}
+
 // NumberData holds the resolved CLDR number formatting
 // data for one locale.
 type NumberData struct {
@@ -142,6 +156,7 @@ type NumberData struct {
 	CurrencyCompact    CompactPatterns
 	MinGroupingDigits  int
 	DefaultCurrency    string
+	CurrencySpacing    CurrencySpacing
 	Currencies         map[string]CurrencyInfo
 }
 
@@ -231,6 +246,14 @@ var CurrencyFractions = map[string]CurrencyFraction{
 		fmt.Fprintf(&b, "\t\tCompactLong: %s,\n", compactLiteral(dig(dec, "long", "decimalFormat")))
 		fmt.Fprintf(&b, "\t\tCurrencyCompact: %s,\n", compactLiteral(dig(cur, "short", "currencyFormat")))
 		fmt.Fprintf(&b, "\t\tMinGroupingDigits: %d, DefaultCurrency: %s,\n", minGroup, q(defCur))
+		spacing := dig(cur, "currencySpacing")
+		fmt.Fprintf(&b, "\t\tCurrencySpacing: CurrencySpacing{BeforeCurrencyMatch: %s, BeforeSurroundingMatch: %s, BeforeInsert: %s, AfterCurrencyMatch: %s, AfterSurroundingMatch: %s, AfterInsert: %s},\n",
+			q(str(dig(spacing, "beforeCurrency"), "currencyMatch")),
+			q(str(dig(spacing, "beforeCurrency"), "surroundingMatch")),
+			q(str(dig(spacing, "beforeCurrency"), "insertBetween")),
+			q(str(dig(spacing, "afterCurrency"), "currencyMatch")),
+			q(str(dig(spacing, "afterCurrency"), "surroundingMatch")),
+			q(str(dig(spacing, "afterCurrency"), "insertBetween")))
 		b.WriteString("\t\tCurrencies: map[string]CurrencyInfo{\n")
 		for _, code := range sortedKeys(curs) {
 			m, ok := curs[code].(map[string]any)
@@ -375,13 +398,27 @@ func (g *generator) writeSkeleton(path string, locales []*localeData) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, genHeader, cldrVersion)
 	b.WriteString("package cldrdata\n\n")
+	tdDoc, err := g.readJSON("cldr-core/supplemental/timeData.json")
+	if err != nil {
+		return err
+	}
+	timeData := dig(tdDoc, "supplemental", "timeData")
+
 	b.WriteString(`// SkeletonData holds the CLDR data used by skeleton
 // matching (UTS #35, Part 4, Section 5): the
-// availableFormats skeleton-to-pattern table and the
-// appendItems field-append patterns.
+// availableFormats skeleton-to-pattern table, the
+// appendItems field-append patterns, field display
+// names (for appendItems "{2}" substitution, keyed by
+// CLDR dateFields field name), and the locale's hour
+// cycle preferences (PreferredHour is the preferred
+// hour field symbol, AllowedHours the space-separated
+// allowed hour cycle codes from CLDR timeData).
 type SkeletonData struct {
 	AvailableFormats map[string]string
 	AppendItems      map[string]string
+	FieldNames       map[string]string
+	PreferredHour    string
+	AllowedHours     string
 }
 
 // Skeletons maps each supported BCP 47 tag to its
@@ -421,8 +458,32 @@ var Skeletons = map[string]SkeletonData{
 			}
 			return "map[string]string{" + strings.Join(cells, ", ") + "}"
 		}
-		fmt.Fprintf(&b, "\t%s: {\n\t\tAvailableFormats: %s,\n\t\tAppendItems: %s,\n\t},\n",
-			q(ld.Tag), strMapLiteral(avail), strMapLiteral(appendItems))
+		fields := g.merged(ld.Tag, "cldr-dates-full", "dateFields.json", func(doc map[string]any) map[string]any {
+			main := dig(doc, "main")
+			for _, v := range main {
+				if lm, ok := v.(map[string]any); ok {
+					return dig(lm, "dates", "fields")
+				}
+			}
+			return nil
+		})
+		fieldNames := map[string]string{}
+		for _, fname := range []string{"era", "year", "quarter", "month", "week", "day", "weekday", "dayOfYear", "hour", "minute", "second", "zone"} {
+			if s := str(dig(fields, fname), "displayName"); s != "" {
+				fieldNames[fname] = s
+			}
+		}
+		terr := ld.Region
+		if terr == "" {
+			terr = "001"
+		}
+		td := dig(timeData, terr)
+		if td == nil {
+			td = dig(timeData, "001")
+		}
+		fmt.Fprintf(&b, "\t%s: {\n\t\tAvailableFormats: %s,\n\t\tAppendItems: %s,\n\t\tFieldNames: %s,\n\t\tPreferredHour: %s, AllowedHours: %s,\n\t},\n",
+			q(ld.Tag), strMapLiteral(avail), strMapLiteral(appendItems), strMapLiteral(fieldNames),
+			q(str(td, "_preferred")), q(str(td, "_allowed")))
 	}
 	b.WriteString("}\n")
 	return writeFile(path, b.String())
