@@ -177,6 +177,139 @@ func isoHandler(utcZ bool) fieldHandler {
 	}
 }
 
+func handleExtendedYear(c *formatContext, count int) {
+	// Extended year u and related year r render the
+	// proleptic Gregorian year number; negative years
+	// carry the locale minus sign.
+	if c.year < 0 {
+		c.write(c.f.minusSign())
+		c.writeNumber(-c.year, count, true)
+		return
+	}
+	c.writeNumber(c.year, count, true)
+}
+
+func handleQuarter(c *formatContext, count int) {
+	c.writeNumber((int(c.month)-1)/3+1, count, false)
+}
+
+func handleWeekOfYear(c *formatContext, count int) {
+	c.writeNumber(weekOfYear(c.year, c.month, c.day, c.d.FirstDay, c.d.MinDays), count, false)
+}
+
+func handleWeekOfMonth(c *formatContext, count int) {
+	c.writeNumber(weekOfMonth(c.year, c.month, c.day, c.d.FirstDay), count, false)
+}
+
+func handleDayOfWeekInMonth(c *formatContext, count int) {
+	c.writeNumber((c.day-1)/7+1, count, false)
+}
+
+func handleModifiedJulianDay(c *formatContext, count int) {
+	c.writeNumber(modifiedJulianDay(c.year, c.month, c.day), count, false)
+}
+
+func handleMillisInDay(c *formatContext, count int) {
+	ms := ((c.hour*60+c.min)*60+c.sec)*1000 + c.t.Nanosecond()/1e6
+	c.writeNumber(ms, count, false)
+}
+
+func handleZoneGMT(c *formatContext, count int) {
+	c.write(c.f.localizedGMT(c.t, count >= 4))
+}
+
+func handleZoneGeneric(c *formatContext, count int) {
+	c.write(c.f.zoneGenericName(c.t, count >= 4))
+}
+
+func handleZoneID(c *formatContext, count int) {
+	c.write(c.f.zoneIDName(c.t, count))
+}
+
+// weekOfYear returns the week number within the week
+// year under the locale week rules.
+func weekOfYear(year int, month time.Month, day, firstDay, minDays int) int {
+	wy := weekYear(year, month, day, firstDay, minDays)
+	start := startOfWeekYear(wy, firstDay, minDays)
+	date := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	return int(date.Sub(start).Hours()/(24*7)) + 1
+}
+
+// weekOfMonth returns the week number within the month
+// under the locale first-day rule.
+func weekOfMonth(year int, month time.Month, day, firstDay int) int {
+	first := time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
+	offset := (int(first.Weekday()) - firstDay + 7) % 7
+	return (day-1+offset)/7 + 1
+}
+
+// modifiedJulianDay returns the Modified Julian Day
+// number (Julian day minus 2400000.5, integral part)
+// for a Gregorian date.
+func modifiedJulianDay(year int, month time.Month, day int) int {
+	// Fliegel-Van Flandern Julian day number.
+	a := (14 - int(month)) / 12
+	y := year + 4800 - a
+	m := int(month) + 12*a - 3
+	jdn := day + (153*m+2)/5 + 365*y + y/4 - y/100 + y/400 - 32045
+	return jdn - 2400001
+}
+
+// zoneGenericName renders the v field: the generic
+// non-location name for the zone at t, falling back to
+// the localized GMT format.
+func (f *Formatter) zoneGenericName(t time.Time, long bool) string {
+	d := f.loc.Data()
+	name := t.Location().String()
+	if name == "UTC" {
+		name = "Etc/UTC"
+	}
+	if periods, ok := cldrdata.ZoneMetazones[name]; ok {
+		unix := t.Unix()
+		if unix >= 0 && unix < 253402300740 {
+			for _, p := range periods {
+				if unix >= p.From && unix < p.To {
+					if mz, ok := d.Metazones[p.Metazone]; ok {
+						gen := mz.ShortGen
+						if long {
+							gen = mz.LongGen
+						}
+						if gen != "" {
+							return gen
+						}
+					}
+					break
+				}
+			}
+		}
+	}
+	return f.localizedGMT(t, long)
+}
+
+// zoneIDName renders the V field: 1 = short generic
+// name, 2 = long time zone ID, 3 = exemplar city
+// derived from the zone ID, 4 = long generic name.
+func (f *Formatter) zoneIDName(t time.Time, count int) string {
+	name := t.Location().String()
+	if name == "UTC" {
+		name = "Etc/UTC"
+	}
+	switch {
+	case count == 2:
+		return name
+	case count == 3:
+		city := name
+		if i := strings.LastIndex(city, "/"); i >= 0 {
+			city = city[i+1:]
+		}
+		return strings.ReplaceAll(city, "_", " ")
+	case count >= 4:
+		return f.zoneGenericName(t, true)
+	default:
+		return f.zoneGenericName(t, false)
+	}
+}
+
 // fieldHandlers dispatches LDML field symbols to their
 // handlers, indexed by field byte.
 var fieldHandlers = [256]fieldHandler{
@@ -227,6 +360,19 @@ var fieldHandlers = [256]fieldHandler{
 	'Z': handleZoneZ,
 	'X': isoHandler(true),
 	'x': isoHandler(false),
+	'u': handleExtendedYear,
+	'r': handleExtendedYear,
+	'Q': handleQuarter,
+	'q': handleQuarter,
+	'w': handleWeekOfYear,
+	'W': handleWeekOfMonth,
+	'F': handleDayOfWeekInMonth,
+	'g': handleModifiedJulianDay,
+	'A': handleMillisInDay,
+	'O': handleZoneGMT,
+	'v': handleZoneGeneric,
+	'V': handleZoneID,
+	'b': handleFlexibleDayPeriod,
 }
 
 func (f *Formatter) appendFormat(dst []byte, t time.Time) []byte {

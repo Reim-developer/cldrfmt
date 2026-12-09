@@ -105,6 +105,56 @@ func TestPatternFields(t *testing.T) {
 	}
 }
 
+func TestExtendedFields(t *testing.T) {
+	utc := time.UTC
+	tm := time.Date(2026, 12, 9, 15, 4, 5, 0, utc) // Wednesday
+	cases := []struct {
+		tag, pattern string
+		tm           time.Time
+		want         string
+	}{
+		{"en-US", "Q", tm, "4"},
+		{"en-US", "QQ", tm, "04"},
+		{"en-US", "q", tm, "4"},
+		{"en-US", "F", tm, "2"},
+		{"en-US", "A", tm, "54245000"},
+		{"en-US", "g", tm, "61383"},
+		{"en-US", "w", tm, "50"},
+		{"de-DE", "w", tm, "50"},
+		{"en-US", "W", tm, "2"},
+		{"en-US", "u", time.Date(0, 3, 15, 0, 0, 0, 0, utc), "0"},
+		{"en-US", "u", time.Date(-43, 3, 15, 0, 0, 0, 0, utc), "-43"},
+		{"en-US", "r", tm, "2026"},
+		{"en-US", "b", time.Date(2026, 1, 15, 12, 30, 0, 0, utc), "noon"},
+	}
+	for _, c := range cases {
+		f := mustCompile(t, c.tag, c.pattern)
+		if got := f.Format(c.tm); got != c.want {
+			t.Errorf("%s %q @ %v = %q, want %q", c.tag, c.pattern, c.tm, got, c.want)
+		}
+	}
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zoneCases := []struct{ pattern, want string }{
+		{"O", "GMT-8"},
+		{"OOOO", "GMT-08:00"},
+		{"v", "PT"},
+		{"vvvv", "Pacific Time"},
+		{"V", "PT"},
+		{"VV", "America/Los_Angeles"},
+		{"VVV", "Los Angeles"},
+		{"VVVV", "Pacific Time"},
+	}
+	for _, c := range zoneCases {
+		f := mustCompile(t, "en-US", c.pattern)
+		if got := f.Format(time.Date(2026, 1, 15, 12, 0, 0, 0, la)); got != c.want {
+			t.Errorf("%q = %q, want %q", c.pattern, got, c.want)
+		}
+	}
+}
+
 func TestZoneFields(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
@@ -151,8 +201,8 @@ func TestPatternErrors(t *testing.T) {
 	bad := []string{
 		"yyyy 'unterminated",
 		"'",
-		"QQQ", // quarter: unsupported
-		"w",   // week of year: unsupported
+		"QQQ", // textual quarter width: unsupported
+		"U",   // cyclic year: unsupported
 		"yyyy-MM-dd'T'HH:mm:ss.SSSXXX'extra",
 	}
 	for _, p := range bad {
