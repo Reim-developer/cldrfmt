@@ -227,7 +227,7 @@ func formatGo(c testCase) (string, int, error) {
 	}
 	t := time.UnixMilli(c.millis).In(loc)
 	_, off := t.Zone()
-	l := locale.MustParse(c.locale)
+	l := locale.MustParse(c.locale + "-u-ca-gregory")
 	switch c.kind {
 	case "P":
 		f, err := datetime.Compile(l, c.spec)

@@ -264,7 +264,7 @@ func generateCases() []testCase {
 		return f
 	}
 	for _, tag := range locales {
-		loc, err := locale.Parse(tag)
+		loc, err := locale.Parse(tag + "-u-ca-gregory")
 		if err != nil {
 			fatal(err)
 		}
@@ -312,7 +312,7 @@ func generateCases() []testCase {
 	// Hostile cases on a locale subset.
 	hostileLocales := []string{"en-US", "en-GB", "de-DE", "fr-FR", "ru-RU", "ja-JP", "zh-CN", "ar-EG", "th-TH", "hi-IN", "pt-BR", "ko-KR"}
 	for _, tag := range hostileLocales {
-		loc, err := locale.Parse(tag)
+		loc, err := locale.Parse(tag + "-u-ca-gregory")
 		if err != nil {
 			continue
 		}
